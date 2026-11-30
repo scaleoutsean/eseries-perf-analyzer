@@ -212,6 +212,7 @@ Open the browser and navigate to http://HOSTNAME:9080/metrics (or http://127.0.0
 
 - 4.2.0 (Dec 1, 2026)
   - Changed: small fixes in dashboards and EPA collector/mappings
+  - Changed: enable transport and host performance metrics on E4000 and E6000/EF600 with SANtricity 12.1 or later; individual endpoints may still be unavailable.
   - New: optional Victoria Logs (start with "logs" profile) for syslog and alert forwarding
 - 4.1.0 (Oct 26, 2026)
   - New: add hand-picked (not all available) RDMA, NVMe, kernel metrics for SANtricity 12.1+ *and* EF50/EF80 (not collected for other arrays or any v12.0): nvmeof/statistics, rdma/statistics, nvme-tcp/kernel-statistics. Grafana dashboards do not show any of these new metrics.

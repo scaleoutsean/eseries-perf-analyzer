@@ -11,7 +11,7 @@ from mappings import TRANSPORT_METRIC_DEFS
 
 
 LOG = logging.getLogger("collector")
-SUPPORTED_MODELS = {"EF50", "EF80"}
+SUPPORTED_MODELS = {"EF50", "EF80", "E4000", "4000", "E6000", "6000", "EF600"}
 
 
 def release_version(payload):
@@ -181,7 +181,7 @@ class TransportMetrics:
         supported = False
         version = None
         interval = self.discovery_interval
-        reason = f"unconfirmed or unsupported model {model or 'unknown'}"
+        reason = f"model {model or 'unknown'} is not enabled for these metrics"
         if model in SUPPORTED_MODELS:
             try:
                 version = release_version(get_json(session, f"{firmware_root}/1/versions"))
