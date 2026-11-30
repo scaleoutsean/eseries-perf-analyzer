@@ -38,7 +38,7 @@
         "spec": {
           "id": 1,
           "title": "Snapshot Group Utilization",
-          "description": "",
+          "description": "Used repository bytes as a percentage of used plus available bytes. No value is shown when total capacity is zero.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -52,10 +52,10 @@
                       "group": "victoriametrics-metrics-datasource",
                       "version": "v0",
                       "spec": {
-                        "editorMode": "builder",
-                        "expr": "eseries_snapshot_group_utilization_info{sys_name=~\"$SystemName\"}",
+                        "editorMode": "code",
+                        "expr": "100 * eseries_snapshot_group_utilization_pit_group_bytes_used{sys_name=~\"$SystemName\"} / ((eseries_snapshot_group_utilization_pit_group_bytes_used{sys_name=~\"$SystemName\"} + eseries_snapshot_group_utilization_pit_group_bytes_available{sys_name=~\"$SystemName\"}) > 0)",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: {{group_name}}",
                         "range": true
                       },
                       "labels": {
@@ -67,18 +67,7 @@
                   }
                 }
               ],
-              "transformations": [
-                {
-                  "kind": "Transformation",
-                  "group": "renameByRegex",
-                  "spec": {
-                    "options": {
-                      "regex": "eseries_snapshot_group_utilization_info{group_name=\"(.*)\",group_ref=\"(.*)\",sys_id=\"(.*)\",sys_name=\"(.*)\"}",
-                      "renamePattern": "$1"
-                    }
-                  }
-                }
-              ],
+              "transformations": [],
               "queryOptions": {}
             }
           },
@@ -265,7 +254,7 @@
                       "version": "v0",
                       "spec": {
                         "editorMode": "builder",
-                        "expr": "eseries_repository_aggregate_capacity_bytes{sys_name=~\"$SystemName\"}",
+                        "expr": "eseries_repository_aggregate_capacity_bytes{sys_name=~\"$SystemName\", base_object_type=\"snapshotGroup\"}",
                         "format": "time_series",
                         "legendFormat": "__auto",
                         "range": true
@@ -346,8 +335,8 @@
         "kind": "Panel",
         "spec": {
           "id": 4,
-          "title": "Repo Group Utilization Percent for Snapshots",
-          "description": "",
+          "title": "Snapshot Image Repository Utilization",
+          "description": "Repository utilization reported for each snapshot image, as a percentage.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -362,9 +351,9 @@
                       "version": "v0",
                       "spec": {
                         "editorMode": "builder",
-                        "expr": "eseries_snapshot_image_repository_capacity_utilization_percent{sys_name=~\"$SystemName\"}",
+                        "expr": "eseries_snapshot_image_repository_capacity_utilization_percent{sys_name=~\"$SystemName\"} or eseries_snapshot_image_repository_capacity_utilization_bytes{sys_name=~\"$SystemName\"}",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: {{pit_group_name}} / {{pit_ref}}",
                         "range": true
                       },
                       "labels": {
@@ -411,10 +400,6 @@
                       {
                         "value": 0,
                         "color": "green"
-                      },
-                      {
-                        "value": 80,
-                        "color": "red"
                       }
                     ]
                   },
@@ -433,7 +418,7 @@
         "spec": {
           "id": 5,
           "title": "Repo Group Utilization Percent for All Linked Clones",
-          "description": "Includes Read-only and Read-Write Linked Clones",
+          "description": "Used repository bytes as a percentage of used plus available bytes for read-only and read-write linked clones. No value is shown when total capacity is zero.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -447,10 +432,10 @@
                       "group": "victoriametrics-metrics-datasource",
                       "version": "v0",
                       "spec": {
-                        "editorMode": "builder",
-                        "expr": "eseries_snapshot_volume_utilization_info{sys_name=~\"$SystemName\"}",
+                        "editorMode": "code",
+                        "expr": "100 * eseries_snapshot_volume_utilization_view_bytes_used{sys_name=~\"$SystemName\"} / ((eseries_snapshot_volume_utilization_view_bytes_used{sys_name=~\"$SystemName\"} + eseries_snapshot_volume_utilization_view_bytes_available{sys_name=~\"$SystemName\"}) > 0)",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: {{view_name}}",
                         "range": true
                       },
                       "labels": {

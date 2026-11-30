@@ -38,7 +38,7 @@
         "spec": {
           "id": 1,
           "title": "Scrape duration",
-          "description": "Collector metrics",
+          "description": "Mean collection duration per endpoint over the rate interval. No value is shown when there were no collections.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -52,10 +52,10 @@
                       "group": "victoriametrics-metrics-datasource",
                       "version": "v0",
                       "spec": {
-                        "editorMode": "builder",
-                        "expr": "rate(epa_scrape_duration_seconds_count{system=~\"$SystemName\"}[$__rate_interval])",
+                        "editorMode": "code",
+                        "expr": "rate(epa_scrape_duration_seconds_sum{system=~\"$SystemName\"}[$__rate_interval]) / (rate(epa_scrape_duration_seconds_count{system=~\"$SystemName\"}[$__rate_interval]) > 0)",
                         "format": "time_series",
-                        "legendFormat": "{{endpoint}}",
+                        "legendFormat": "{{system}}: {{endpoint}}",
                         "range": true
                       },
                       "labels": {
@@ -140,7 +140,7 @@
                     "spanNulls": false,
                     "stacking": {
                       "group": "A",
-                      "mode": "normal"
+                      "mode": "none"
                     },
                     "thresholdsStyle": {
                       "mode": "off"
@@ -157,8 +157,8 @@
         "kind": "Panel",
         "spec": {
           "id": 2,
-          "title": "Metrics generated",
-          "description": "",
+          "title": "Fields processed per second",
+          "description": "Rate of field counts processed by the collector, not a count of successfully exported metrics.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -175,7 +175,7 @@
                         "editorMode": "builder",
                         "expr": "rate(epa_metrics_generated_total{system=~\"$SystemName\"}[5m])",
                         "format": "time_series",
-                        "legendFormat": "{{endpoint}}",
+                        "legendFormat": "{{system}}: {{endpoint}}",
                         "range": true
                       },
                       "labels": {

@@ -225,6 +225,12 @@ _INTERFACE_STATS_CACHE = {}
 _FLASHCACHE_METADATA_CACHE = {} 
 # Cache for Flash Cache real-time statistics (sys_id -> counter dict)
 _FLASHCACHE_STATS_CACHE = {}
+# Tracks disk gauge children so changing group labels does not leave stale series.
+_DISK_SERIES = {}
+_DISK_SERIES_LOCK = Lock()
+# Tracks exported failure labels so resolved failures can be removed per system.
+_FAILURE_SERIES = {}
+_FAILURE_SERIES_LOCK = Lock()
 
 # Global iteration counter for config collection timing
 _CONFIG_COLLECTION_ITERATION_COUNTER = 0
@@ -878,27 +884,36 @@ def send_to_prometheus(measurement, tags, fields):
                 'vol_group_name': tags.get('vol_group_name', 'unknown')
             }
             
-            # Map disk fields to Prometheus metrics
+            updates = []
             if 'combined_iops' in fields and fields['combined_iops'] is not None:
-                measurement_metrics['iops'].labels(**dtags).set(fields['combined_iops'])
+                updates.append(('iops', (), fields['combined_iops']))
 
-            # Throughput metrics
             for direction, field in [('read', 'read_throughput'), ('write', 'write_throughput'), ('combined', 'combined_throughput')]:
                 if field in fields and fields[field] is not None:
-                    measurement_metrics['throughput'].labels(**dtags, direction=direction).set(fields[field])
-                    measurement_metrics['throughput_mib'].labels(**dtags, direction=direction).set(fields[field])
+                    updates.append(('throughput', (direction,), fields[field]))
+                    updates.append(('throughput_mib', (direction,), fields[field]))
 
-            # Response time metrics
             for operation, field in [('read', 'read_response_time'), ('write', 'write_response_time'), ('combined', 'combined_response_time')]:
                 if field in fields and fields[field] is not None:
-                    # Convert milliseconds to seconds for Prometheus
-                    measurement_metrics['response_time'].labels(**dtags, operation=operation).set(fields[field] / 1000.0)
+                    updates.append(('response_time', (operation,), fields[field] / 1000.0))
 
-            # SSD wear metrics
             if 'spareBlocksRemainingPercent' in fields and fields['spareBlocksRemainingPercent'] is not None:
-                measurement_metrics['ssd_wear'].labels(**dtags, metric='spare_blocks_remaining').set(fields['spareBlocksRemainingPercent'])
+                updates.append(('ssd_wear', ('spare_blocks_remaining',), fields['spareBlocksRemainingPercent']))
             if 'percentEnduranceUsed' in fields and fields['percentEnduranceUsed'] is not None:
-                measurement_metrics['ssd_wear'].labels(**dtags, metric='endurance_used').set(fields['percentEnduranceUsed'])
+                updates.append(('ssd_wear', ('endurance_used',), fields['percentEnduranceUsed']))
+
+            disk_key = (dtags['sys_id'], dtags['sys_tray'], dtags['sys_tray_slot'])
+            base_labels = tuple(dtags.values())
+            with _DISK_SERIES_LOCK:
+                previous_labels, children = _DISK_SERIES.get(disk_key, (base_labels, set()))
+                if previous_labels != base_labels:
+                    for metric_key, extra_labels in children:
+                        measurement_metrics[metric_key].remove(*previous_labels, *extra_labels)
+                    children = set()
+                for metric_key, extra_labels, value in updates:
+                    measurement_metrics[metric_key].labels(*base_labels, *extra_labels).set(value)
+                    children.add((metric_key, extra_labels))
+                _DISK_SERIES[disk_key] = (base_labels, children)
 
         elif measurement == 'controllers':
             # Controller IOPS
@@ -1208,7 +1223,8 @@ def get_drive_location(sys_id, session):
         tray_id = tray_ids.get(drive_tray)
         if tray_id != "none":
             drive_location[drive["driveRef"]] = [
-                tray_id, drive["physicalLocation"]["slot"], str(drive.get("driveMediaType", "unknown"))]
+                tray_id, drive["physicalLocation"]["slot"], str(drive.get("driveMediaType", "unknown")),
+                drive.get("currentVolumeGroupRef")]
         else:
             LOG.error("Error matching drive to a tray in the storage system")
     return drive_location
@@ -1352,6 +1368,22 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
             LOG.warning("Could not retrieve analyzed drive statistics: %s", exc)
             drive_stats_list = []
         drive_locations = get_drive_location(sys_id, session)
+        group_names = {}
+        if any(not stats.get("volGroupName") and
+               len(drive_locations.get(stats["diskId"], [])) > 3 and
+               drive_locations[stats["diskId"]][3]
+               for stats in drive_stats_list):
+            try:
+                pools = get_json(session, f"{get_controller('sys')}/{sys_id}/storage-pools")
+                if not isinstance(pools, list) or any(not isinstance(pool, dict) for pool in pools):
+                    raise ValueError("Expected a list of storage pools and volume groups")
+                group_names = {
+                    pool.get("volumeGroupRef") or pool.get("id"): pool.get("name") or pool.get("label")
+                    for pool in pools if (pool.get("volumeGroupRef") or pool.get("id"))
+                    and (pool.get("name") or pool.get("label"))
+                }
+            except (requests.exceptions.RequestException, ValueError) as exc:
+                LOG.warning("Could not resolve drive storage groups for %s: %s", sys_name, exc)
         if CMD.showDriveNames:
             for stats in drive_stats_list:
                 location_send = drive_locations.get(stats["diskId"])
@@ -1416,6 +1448,8 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
             # Try to get SSD wear data using diskId
             disk_id = stats.get("diskId")
             vol_group_name = stats.get("volGroupName")
+            if not vol_group_name and disk_location_info and len(disk_location_info) > 3:
+                vol_group_name = group_names.get(disk_location_info[3])
 
             if disk_id and ssd_wear_dict and disk_id in ssd_wear_dict:
                 wear_data = ssd_wear_dict[disk_id]
@@ -1461,7 +1495,7 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
             }
 
             # Add volume group tag if available
-            if vol_group_name is not None:
+            if vol_group_name:
                 disk_item["tags"]["vol_group_name"] = vol_group_name
             if CMD.showDriveMetrics:
                 LOG.info("Drive payload: %s", disk_item)
@@ -1811,16 +1845,19 @@ def collect_system_failures(system_info, checksums):
         sys_id = system_info["wwn"]
         sys_name = system_info["name"]
 
-        # Single API call to get current failures
-        failure_response = session.get(
-            f"{get_controller('sys')}/{sys_id}/failures").json()
+        failure_response = get_json(session, f"{get_controller('sys')}/{sys_id}/failures")
+        if not isinstance(failure_response, list) or any(
+            not isinstance(failure, dict) for failure in failure_response
+        ):
+            raise ValueError("Expected a list of failure objects")
 
         if PROMETHEUS_AVAILABLE:
             create_prometheus_failure_alerts(sys_id, sys_name, failure_response)
 
 
-    except RuntimeError:
-        LOG.error(f"Error when attempting to collect failure data for {system_info['name']}/{system_info['wwn']}")
+    except (requests.exceptions.RequestException, ValueError, RuntimeError) as exc:
+        EPA_ERROR_COUNT.labels(error_type="collection", endpoint="system_failures", system=system_info["name"]).inc()
+        LOG.error("Error collecting failure data for %s/%s: %s", system_info["name"], system_info["wwn"], exc)
 
 
 
@@ -1834,10 +1871,6 @@ def create_prometheus_failure_alerts(sys_id, sys_name, failure_response):
 
     failure_gauge = prometheus_metrics['failures']['active_failures']
 
-    # Clear existing metrics for this system first
-    # Note: Prometheus client doesn't have a direct way to clear specific labels,
-    # so we set all current failure combinations to their actual values
-
     # Group failures by type, object_type, and object_ref for detailed metrics
     failure_counts = {}
     for failure in failure_response:
@@ -1850,35 +1883,19 @@ def create_prometheus_failure_alerts(sys_id, sys_name, failure_response):
         key = (failure_type, object_type, object_ref)
         failure_counts[key] = failure_counts.get(key, 0) + 1
 
-    if not failure_counts:
-        # Emit a baseline zero metric so absent() alerts don't trigger incorrectly
-        failure_gauge.labels(
-            sys_id=sys_id,
-            sys_name=sys_name,
-            failure_type="none",
-            object_type="none",
-            object_ref=""
-        ).set(0.0)
-    else:
-        # Set Prometheus metrics for active failures
+    with _FAILURE_SERIES_LOCK:
+        current_labels = set()
         for (failure_type, object_type, object_ref), count in failure_counts.items():
-            failure_gauge.labels(
-                sys_id=sys_id,
-                sys_name=sys_name,
-                failure_type=failure_type,
-                object_type=object_type,
-                object_ref=object_ref
-            ).set(count)
-
-    # If no failures, ensure we still have a metric with 0
-    if not failure_counts:
-        failure_gauge.labels(
-            sys_id=sys_id,
-            sys_name=sys_name,
-            failure_type="none",
-            object_type="none",
-            object_ref=""
-        ).set(0)
+            labels = (sys_id, sys_name, failure_type, object_type, object_ref)
+            failure_gauge.labels(*labels).set(count)
+            current_labels.add(labels)
+        if not current_labels:
+            labels = (sys_id, sys_name, "none", "none", "")
+            failure_gauge.labels(*labels).set(0)
+            current_labels.add(labels)
+        for labels in _FAILURE_SERIES.get(sys_id, set()) - current_labels:
+            failure_gauge.remove(*labels)
+        _FAILURE_SERIES[sys_id] = current_labels
 
     LOG.debug(f"Updated Prometheus failure metrics: {len(failure_counts)} failure types for system {sys_name}")
 

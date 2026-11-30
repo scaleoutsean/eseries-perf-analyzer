@@ -942,7 +942,7 @@
             "text": "",
             "value": ""
           },
-          "label": "Pool",
+          "label": "Disk group label",
           "hide": "dontHide",
           "refresh": "onTimeRangeChanged",
           "skipUrlSync": false,
@@ -952,14 +952,14 @@
             "version": "v0",
             "spec": {
               "qryType": 1,
-              "query": "label_values(pool_name)",
+              "query": "label_values(eseries_disk_iops_total, vol_group_name)",
               "refId": "VariableQueryEditor-VariableQuery"
             }
           },
           "regex": "",
           "regexApplyTo": "value",
           "sort": "disabled",
-          "definition": "label_values(pool_name)",
+          "definition": "label_values(eseries_disk_iops_total, vol_group_name)",
           "options": [],
           "multi": true,
           "includeAll": true,

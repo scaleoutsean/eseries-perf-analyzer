@@ -35,7 +35,7 @@
         "spec": {
           "id": 1,
           "title": "Volume IO operations per second (Combined)",
-          "description": "",
+          "description": "Includes read, write, and other operations.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -248,8 +248,8 @@
         "kind": "Panel",
         "spec": {
           "id": 11,
-          "title": "Read cache utilization",
-          "description": "",
+          "title": "Read cache hit percentage (bytes)",
+          "description": "Percentage of read bytes served as cache hits during the collection interval.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -589,8 +589,8 @@
         "kind": "Panel",
         "spec": {
           "id": 4,
-          "title": "Volume IO operations per second (R/W)",
-          "description": "",
+          "title": "Volume IO operations per second (combined)",
+          "description": "Includes read, write, and other operations.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -682,8 +682,8 @@
         "kind": "Panel",
         "spec": {
           "id": 5,
-          "title": "Response Time (R/W)",
-          "description": "",
+          "title": "Response Time (combined)",
+          "description": "Includes read, write, and other operations.",
           "links": [],
           "data": {
             "kind": "QueryGroup",

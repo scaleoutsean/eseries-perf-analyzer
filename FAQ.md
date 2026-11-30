@@ -392,6 +392,18 @@ There may be some other places, but that could be the main one. I didn't see any
 
 No, you may import them from `./epa/grafana-init/dashboards`.
 
+The Disks dashboard's **Disk group label** selector shows the `vol_group_name`
+values reported for disk metrics. When drive statistics omit a group name, the
+collector looks it up using the drive's current volume group reference.
+`unknown` means a drive is unassigned or its group could not be resolved.
+
+Snapshot group and linked-clone utilization panels show used bytes divided by
+used plus available bytes. A zero-capacity repository has no percentage. The
+snapshot-image repository utilization panel shows the percentage reported by
+the array. The legacy `eseries_snapshot_image_repository_capacity_utilization_bytes`
+metric also contains a percentage despite its name; use the corresponding
+`_percent` metric instead.
+
 ### How to query InfluxDB schema?
 
 You may start and enter `utils` container and do it from there. Externally, you can run it like this example below, or install InfluxDB v1 and use it as client.

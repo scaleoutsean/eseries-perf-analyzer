@@ -135,7 +135,7 @@
                       "spec": {
                         "editorMode": "code",
                         "exemplar": false,
-                        "expr": "max(eseries_system_info) by (name,chassis_serial_number,nvsram_version,is_asup_enabled,model,is_simplex_mode_enabled,is_auto_load_balancing_enabled,status,definedPartitionCount) ",
+                        "expr": "max(eseries_system_info{storage_system_name=~\"$SystemName\"}) by (name,chassis_serial_number,nvsram_version,is_asup_enabled,model,is_simplex_mode_enabled,is_auto_load_balancing_enabled,status)",
                         "format": "table",
                         "instant": true,
                         "legendFormat": "",
@@ -372,7 +372,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_disk_throughput_mebibytes_per_second{sys_name=~\"$SystemName\", direction=\"combined\"} * 1048576",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: T{{sys_tray}}-D{{sys_tray_slot}}",
                         "range": true
                       }
                     },
@@ -381,18 +381,7 @@
                   }
                 }
               ],
-              "transformations": [
-                {
-                  "kind": "Transformation",
-                  "group": "renameByRegex",
-                  "spec": {
-                    "options": {
-                      "regex": "eseries_disk_throughput_mebibytes_per_second{direction=\"combined\",instance=\"(.*)\",job=\"(.*)\",sys_id=\"(.*)\",sys_name=\"(.*)\",sys_tray=\"(.*)\",sys_tray_slot=\"(.*)\",vol_group_name=\"(.*)\"}",
-                      "renamePattern": "T$5-D$6"
-                    }
-                  }
-                }
-              ],
+              "transformations": [],
               "queryOptions": {}
             }
           },
@@ -500,7 +489,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_interface_throughput_bytes_per_second{sys_name=~\"$SystemName\", channel_type=\"hostside\", direction=\"combined\"}",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: {{interface_id}}",
                         "range": true
                       }
                     },
@@ -509,18 +498,7 @@
                   }
                 }
               ],
-              "transformations": [
-                {
-                  "kind": "Transformation",
-                  "group": "renameByRegex",
-                  "spec": {
-                    "options": {
-                      "regex": "eseries_interface_throughput_bytes_per_second{channel_type=\"hostside\",direction=\"combined\",instance=\"collector:(.*)\",interface_id=\"(.*)\",job=\"eseries_collector\",sys_id=\"(.*)\",sys_name=\"(.*)\"}",
-                      "renamePattern": "$2"
-                    }
-                  }
-                }
-              ],
+              "transformations": [],
               "queryOptions": {}
             }
           },
@@ -604,7 +582,7 @@
                         "format": "time_series",
                         "instant": false,
                         "interval": "",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}: {{controller_id}}",
                         "range": true
                       }
                     },
@@ -912,7 +890,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_volume_throughput_bytes_per_second{sys_name=~\"$SystemName\", direction=\"combined\"}",
                         "format": "time_series",
-                        "legendFormat": "{{vol_name}}",
+                        "legendFormat": "{{sys_name}}: {{vol_name}}",
                         "range": true
                       }
                     },
@@ -1029,7 +1007,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_system_used_pool_space{storage_system_name=~\"$SystemName\"}",
                         "format": "time_series",
-                        "legendFormat": "Used Pool Space",
+                        "legendFormat": "{{storage_system_name}}: Used Pool Space",
                         "range": true
                       }
                     },
@@ -1048,7 +1026,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_system_free_pool_space_bytes{storage_system_name=~\"$SystemName\"}",
                         "format": "time_series",
-                        "legendFormat": "Free Pool Space",
+                        "legendFormat": "{{storage_system_name}}: Free Pool Space",
                         "range": true
                       }
                     },
@@ -1067,7 +1045,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_system_unconfigured_space_bytes{storage_system_name=~\"$SystemName\"}",
                         "format": "time_series",
-                        "legendFormat": "Unconfigured Pool Space",
+                        "legendFormat": "{{storage_system_name}}: Unconfigured Pool Space",
                         "range": true
                       }
                     },

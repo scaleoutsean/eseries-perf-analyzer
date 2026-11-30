@@ -55,7 +55,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_interface_throughput_bytes_per_second{sys_name=~\"$SystemName\", channel_type=\"hostside\", direction=\"read\", interface_id=~\"$InterfaceId\"}",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: {{interface_id}}",
                         "range": true
                       },
                       "labels": {
@@ -67,18 +67,7 @@
                   }
                 }
               ],
-              "transformations": [
-                {
-                  "kind": "Transformation",
-                  "group": "renameByRegex",
-                  "spec": {
-                    "options": {
-                      "regex": "eseries_interface_throughput_bytes_per_second{channel_type=\"hostside\",direction=\"read\",instance=\"(.*)\",interface_id=\"(.*)\",job=\"eseries_collector\",sys_id=\"(.*)\",sys_name=\"(.*)\"}",
-                      "renamePattern": "$2"
-                    }
-                  }
-                }
-              ],
+              "transformations": [],
               "queryOptions": {}
             }
           },
@@ -152,7 +141,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_interface_throughput_bytes_per_second{sys_name=~\"$SystemName\", channel_type=\"hostside\", direction=\"write\", interface_id=~\"$InterfaceId\"}",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: {{interface_id}}",
                         "range": true
                       },
                       "labels": {
@@ -164,18 +153,7 @@
                   }
                 }
               ],
-              "transformations": [
-                {
-                  "kind": "Transformation",
-                  "group": "renameByRegex",
-                  "spec": {
-                    "options": {
-                      "regex": "eseries_interface_throughput_bytes_per_second{channel_type=\"hostside\",direction=\"write\",instance=\"(.*)\",interface_id=\"(.*)\",job=\"eseries_collector\",sys_id=\"(.*)\",sys_name=\"(.*)\"}",
-                      "renamePattern": "$2"
-                    }
-                  }
-                }
-              ],
+              "transformations": [],
               "queryOptions": {}
             }
           },
@@ -260,7 +238,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_interface_throughput_bytes_per_second{sys_name=~\"$SystemName\", channel_type=\"hostside\", direction=\"read\", interface_id=~\"$InterfaceId\"}",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: {{interface_id}}",
                         "range": true
                       },
                       "labels": {
@@ -272,18 +250,7 @@
                   }
                 }
               ],
-              "transformations": [
-                {
-                  "kind": "Transformation",
-                  "group": "renameByRegex",
-                  "spec": {
-                    "options": {
-                      "regex": "eseries_interface_throughput_bytes_per_second{channel_type=\"hostside\",direction=\"read\",instance=\"(.*)\",interface_id=\"(.*)\",job=\"eseries_collector\",sys_id=\"(.*)\",sys_name=\"(.*)\"}",
-                      "renamePattern": "$2"
-                    }
-                  }
-                }
-              ],
+              "transformations": [],
               "queryOptions": {}
             }
           },
@@ -391,7 +358,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_interface_throughput_bytes_per_second{sys_name=~\"$SystemName\", channel_type=\"hostside\", direction=\"write\", interface_id=~\"$InterfaceId\"}",
                         "format": "time_series",
-                        "legendFormat": "__auto",
+                        "legendFormat": "{{sys_name}}: {{interface_id}}",
                         "range": true
                       },
                       "labels": {
@@ -403,18 +370,7 @@
                   }
                 }
               ],
-              "transformations": [
-                {
-                  "kind": "Transformation",
-                  "group": "renameByRegex",
-                  "spec": {
-                    "options": {
-                      "regex": "eseries_interface_throughput_bytes_per_second{channel_type=\"hostside\",direction=\"write\",instance=\"(.*)\",interface_id=\"(.*)\",job=\"eseries_collector\",sys_id=\"(.*)\",sys_name=\"(.*)\"}",
-                      "renamePattern": "$2"
-                    }
-                  }
-                }
-              ],
+              "transformations": [],
               "queryOptions": {}
             }
           },

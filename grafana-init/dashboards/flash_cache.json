@@ -39,7 +39,7 @@
         "spec": {
           "id": 1,
           "title": "Flash Cache metrics",
-          "description": "Metric unit here is blocks (of what exactly, I don't know). ",
+          "description": "Block counts accumulated during each collection interval; block size depends on the array.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -54,9 +54,9 @@
                       "version": "v0",
                       "spec": {
                         "editorMode": "builder",
-                        "expr": "eseries_flashcache_blocks_total",
+                        "expr": "eseries_flashcache_blocks_total{sys_name=~\"$SystemName\"}",
                         "format": "time_series",
-                        "legendFormat": "{{metric}}",
+                        "legendFormat": "{{sys_name}}: {{flash_cache_name}}: {{metric}}",
                         "range": true
                       },
                       "labels": {
@@ -174,9 +174,9 @@
                       "version": "v0",
                       "spec": {
                         "editorMode": "builder",
-                        "expr": "eseries_flashcache_bytes",
+                        "expr": "eseries_flashcache_bytes{sys_name=~\"$SystemName\"}",
                         "format": "time_series",
-                        "legendFormat": "{{metric}}",
+                        "legendFormat": "{{sys_name}}: {{flash_cache_name}}: {{metric}}",
                         "range": true
                       },
                       "labels": {
@@ -255,8 +255,8 @@
         "kind": "Panel",
         "spec": {
           "id": 3,
-          "title": "Performance",
-          "description": "",
+          "title": "Operations per collection interval",
+          "description": "Counts accumulated during each collection interval, not operations per second.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -271,9 +271,9 @@
                       "version": "v0",
                       "spec": {
                         "editorMode": "builder",
-                        "expr": "eseries_flashcache_ops_total",
+                        "expr": "eseries_flashcache_ops_total{sys_name=~\"$SystemName\"}",
                         "format": "time_series",
-                        "legendFormat": "{{metric}}",
+                        "legendFormat": "{{sys_name}}: {{flash_cache_name}}: {{metric}}",
                         "range": true
                       },
                       "labels": {
@@ -374,8 +374,8 @@
         "kind": "Panel",
         "spec": {
           "id": 4,
-          "title": "Performance",
-          "description": "",
+          "title": "Operations per collection interval",
+          "description": "Counts accumulated during each collection interval, not operations per second.",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -390,9 +390,9 @@
                       "version": "v0",
                       "spec": {
                         "editorMode": "builder",
-                        "expr": "eseries_flashcache_ops_total",
+                        "expr": "eseries_flashcache_ops_total{sys_name=~\"$SystemName\"}",
                         "format": "time_series",
-                        "legendFormat": "{{metric}}",
+                        "legendFormat": "{{sys_name}}: {{flash_cache_name}}: {{metric}}",
                         "range": true
                       },
                       "labels": {

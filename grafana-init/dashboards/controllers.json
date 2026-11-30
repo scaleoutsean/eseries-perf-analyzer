@@ -176,51 +176,13 @@
                       "version": "v0",
                       "spec": {
                         "editorMode": "code",
-                        "expr": "sum by(sys_id, sys_name) (\n  eseries_controller_throughput_bytes_per_second{\n    sys_name=~\"$SystemName\", controller_id=\"A\", direction=\"combined\"\n  }\n)",
+                        "expr": "sum by(sys_id, sys_name) (eseries_controller_throughput_bytes_per_second{sys_name=~\"$SystemName\", direction=\"combined\"})",
                         "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}",
                         "range": true
                       }
                     },
                     "refId": "A",
-                    "hidden": true
-                  }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "query": {
-                      "kind": "DataQuery",
-                      "group": "victoriametrics-metrics-datasource",
-                      "version": "v0",
-                      "spec": {
-                        "editorMode": "code",
-                        "expr": "sum by(sys_id, sys_name) (\n  eseries_controller_throughput_bytes_per_second{\n    sys_name=~\"$SystemName\", controller_id=\"B\", direction=\"combined\"\n  }\n)",
-                        "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
-                        "range": true
-                      }
-                    },
-                    "refId": "B",
-                    "hidden": true
-                  }
-                },
-                {
-                  "kind": "PanelQuery",
-                  "spec": {
-                    "query": {
-                      "kind": "DataQuery",
-                      "group": "__expr__",
-                      "version": "v0",
-                      "datasource": {
-                        "name": "__expr__"
-                      },
-                      "spec": {
-                        "expression": "($A+$B)",
-                        "type": "math"
-                      }
-                    },
-                    "refId": "C",
                     "hidden": false
                   }
                 }
@@ -295,7 +257,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_controller_throughput_bytes_per_second{sys_name=~\"$SystemName\", controller_id=~\"$ControllerId\", direction=\"combined\"}",
                         "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}: {{controller_id}}",
                         "range": true
                       }
                     },
@@ -412,7 +374,7 @@
                         "editorMode": "code",
                         "expr": "eseries_controller_iops_total{sys_name=~\"$SystemName\", controller_id=~\"$ControllerId\", operation=\"combined\"}",
                         "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}: {{controller_id}}",
                         "range": true
                       }
                     },
@@ -528,7 +490,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_controller_cache_hit_percent{sys_name=~\"$SystemName\", controller_id=~\"$ControllerId\"}",
                         "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}: {{controller_id}}",
                         "range": true
                       }
                     },
@@ -616,7 +578,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_controller_throughput_bytes_per_second{sys_name=~\"$SystemName\", controller_id=~\"$ControllerId\", direction=\"read\"}",
                         "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}: {{controller_id}}",
                         "range": true
                       }
                     },
@@ -733,7 +695,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_controller_throughput_bytes_per_second{sys_name=~\"$SystemName\", controller_id=~\"$ControllerId\", direction=\"write\"}",
                         "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}: {{controller_id}}",
                         "range": true
                       }
                     },
@@ -833,7 +795,7 @@
         "spec": {
           "id": 6,
           "title": "Aggregate IOPS (combined)",
-          "description": "Aggregate combined IOPS (all controllers, read and write)",
+          "description": "Aggregate combined IOPS (all controllers; includes read, write, and other operations).",
           "links": [],
           "data": {
             "kind": "QueryGroup",
@@ -941,7 +903,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_controller_iops_total{sys_name=~\"$SystemName\", controller_id=~\"$ControllerId\", operation=\"read\"}",
                         "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}: {{controller_id}}",
                         "range": true
                       }
                     },
@@ -1057,7 +1019,7 @@
                         "editorMode": "builder",
                         "expr": "eseries_controller_iops_total{sys_name=~\"$SystemName\", controller_id=~\"$ControllerId\", operation=\"write\"}",
                         "format": "time_series",
-                        "legendFormat": "{{controller_id}}",
+                        "legendFormat": "{{sys_name}}: {{controller_id}}",
                         "range": true
                       }
                     },
