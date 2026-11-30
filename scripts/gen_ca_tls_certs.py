@@ -21,7 +21,6 @@ import tempfile
 import fnmatch
 from typing import Tuple
 
-from tomlkit import value
 
 USE_SUDO = False
 FORCE_REGENERATE = False
@@ -48,7 +47,9 @@ def _write_bytes_file(path: pathlib.Path, data: bytes, mode: int = None):
             raise
 
     _ensure_dir(path.parent)
-    subprocess.run(["sudo", "tee", str(path)], input=data, stdout=subprocess.DEVNULL, check=True)
+    subprocess.run(
+        ["sudo", "tee", str(path)], input=data, stdout=subprocess.DEVNULL, check=True
+    )
     if mode is not None:
         subprocess.run(["sudo", "chmod", format(mode, "o"), str(path)], check=True)
 
@@ -95,6 +96,7 @@ def _build_server_ext_config(common_name: str, dns_names: list, ip_names: list) 
 
     return "\n".join(lines) + "\n"
 
+
 def create_certificates():
     # Create CA certificates under ./certs/_master/
     dest = pathlib.Path("./certs/_master")
@@ -105,7 +107,9 @@ def create_certificates():
 
     # If they already exist, leave them alone unless forced.
     if key_path.exists() and crt_path.exists() and not FORCE_REGENERATE:
-        logging.info("CA key and certificate already exist at %s. Skipping generation.", dest)
+        logging.info(
+            "CA key and certificate already exist at %s. Skipping generation.", dest
+        )
         return (key_path, crt_path)
 
     days = "3650"
@@ -117,7 +121,9 @@ def create_certificates():
         subprocess.run(["openssl", "genrsa", "-out", str(key_path), "4096"], check=True)
 
         # OpenSSL 3 expects CA certs to carry proper CA/key usage constraints.
-        _write_text_file(ca_config, """
+        _write_text_file(
+            ca_config,
+            """
 [req]
 distinguished_name = req_distinguished_name
 x509_extensions = v3_ca
@@ -131,26 +137,30 @@ subjectKeyIdentifier = hash
 authorityKeyIdentifier = keyid:always,issuer
 basicConstraints = critical,CA:true
 keyUsage = critical,keyCertSign,cRLSign
-""")
+""",
+        )
 
         # Generate self-signed cert
         logging.info("Generating self-signed CA certificate: %s", crt_path)
-        subprocess.run([
-            "openssl",
-            "req",
-            "-x509",
-            "-new",
-            "-nodes",
-            "-key",
-            str(key_path),
-            "-sha256",
-            "-days",
-            days,
-            "-out",
-            str(crt_path),
-            "-config",
-            str(ca_config),
-        ], check=True)
+        subprocess.run(
+            [
+                "openssl",
+                "req",
+                "-x509",
+                "-new",
+                "-nodes",
+                "-key",
+                str(key_path),
+                "-sha256",
+                "-days",
+                days,
+                "-out",
+                str(crt_path),
+                "-config",
+                str(ca_config),
+            ],
+            check=True,
+        )
 
         # Reset serial file when CA is regenerated.
         ca_srl = dest / "ca.srl"
@@ -173,7 +183,9 @@ keyUsage = critical,keyCertSign,cRLSign
         raise
 
 
-def gen_sign_csr(dest: pathlib.Path, base_name: str, subj: str, days: str = "3650") -> Tuple[pathlib.Path, pathlib.Path]:
+def gen_sign_csr(
+    dest: pathlib.Path, base_name: str, subj: str, days: str = "3650"
+) -> Tuple[pathlib.Path, pathlib.Path]:
     """Generate a private key, CSR and sign it with the master CA.
 
     Returns (key_path, cert_path).
@@ -195,10 +207,12 @@ def gen_sign_csr(dest: pathlib.Path, base_name: str, subj: str, days: str = "365
 
     # If already present, skip unless forced.
     if key_path.exists() and cert_path.exists() and not FORCE_REGENERATE:
-        logging.info("%s TLS key and certificate already exist. Skipping generation.", base_name)
+        logging.info(
+            "%s TLS key and certificate already exist. Skipping generation.", base_name
+        )
         return (key_path, cert_path)
 
-    # Generate key and CSR, then sign with CA    
+    # Generate key and CSR, then sign with CA
     logging.info("Generating %s private key...", base_name)
     subprocess.run(["openssl", "genrsa", "-out", str(key_path), "4096"], check=True)
 
@@ -211,18 +225,51 @@ def gen_sign_csr(dest: pathlib.Path, base_name: str, subj: str, days: str = "365
         ip_names = ["127.0.0.1"]
 
     san_config = dest / f"{base_name}_san.cnf"
-    _write_text_file(san_config, _build_server_ext_config(common_name, dns_names, ip_names))
+    _write_text_file(
+        san_config, _build_server_ext_config(common_name, dns_names, ip_names)
+    )
 
     logging.info("Generating %s CSR with SAN extensions...", base_name)
-    subprocess.run([
-        "openssl", "req", "-new", "-key", str(key_path), "-out", str(csr_path), "-config", str(san_config)
-    ], check=True)
+    subprocess.run(
+        [
+            "openssl",
+            "req",
+            "-new",
+            "-key",
+            str(key_path),
+            "-out",
+            str(csr_path),
+            "-config",
+            str(san_config),
+        ],
+        check=True,
+    )
 
     logging.info("Signing %s certificate with CA and SAN extensions...", base_name)
-    subprocess.run([
-        "openssl", "x509", "-req", "-in", str(csr_path), "-CA", str(ca_crt), "-CAkey", str(ca_key), "-CAcreateserial",
-        "-out", str(cert_path), "-days", days, "-sha256", "-extensions", "v3_req", "-extfile", str(san_config)
-    ], check=True)
+    subprocess.run(
+        [
+            "openssl",
+            "x509",
+            "-req",
+            "-in",
+            str(csr_path),
+            "-CA",
+            str(ca_crt),
+            "-CAkey",
+            str(ca_key),
+            "-CAcreateserial",
+            "-out",
+            str(cert_path),
+            "-days",
+            days,
+            "-sha256",
+            "-extensions",
+            "v3_req",
+            "-extfile",
+            str(san_config),
+        ],
+        check=True,
+    )
 
     try:
         san_config.unlink()
@@ -245,6 +292,7 @@ def gen_sign_csr(dest: pathlib.Path, base_name: str, subj: str, days: str = "365
         pass
 
     return (key_path, cert_path)
+
 
 def create_vm_config():
     # Create Victoria Metrics CSR, sign it with CA key, copy to ./certs/vm
@@ -273,6 +321,7 @@ def create_vm_config():
     logging.info("Victoria Metrics TLS material created at %s", str(dest))
     return (key_path, cert_path)
 
+
 def create_proxy_config():
     # Create S3 Gateway CSR, sign it with CA key, copy to ./certs/proxy
     master = pathlib.Path("./certs/_master")
@@ -296,6 +345,7 @@ def create_proxy_config():
 
     logging.info("Proxy TLS material created at %s", str(dest))
     return (key_path, cert_path)
+
 
 def create_grafana_config():
     # Create Grafana CSR, sign it with CA key, copy to ./certs/grafana
@@ -324,10 +374,24 @@ def create_grafana_config():
         os.chown(str(conf_path), 472, 472)
     except PermissionError:
         if USE_SUDO:
-            subprocess.run(["sudo", "chown", "472:472", str(key_path), str(cert_path), str(conf_path)], check=True)
+            subprocess.run(
+                [
+                    "sudo",
+                    "chown",
+                    "472:472",
+                    str(key_path),
+                    str(cert_path),
+                    str(conf_path),
+                ],
+                check=True,
+            )
         else:
-            logging.warning("Could not set 472:472 ownership on Grafana certs (requires sudo).")
-            logging.warning("Grafana may fail to load certs. Run manually: sudo chown 472:472 ./certs/grafana/grafana*")
+            logging.warning(
+                "Could not set 472:472 ownership on Grafana certs (requires sudo)."
+            )
+            logging.warning(
+                "Grafana may fail to load certs. Run manually: sudo chown 472:472 ./certs/grafana/grafana*"
+            )
 
     logging.info("Grafana TLS material created at %s", str(dest))
     return (key_path, cert_path)
@@ -350,16 +414,17 @@ def _parse_eseries_controller_and_port(user_input: list) -> Tuple[str, int]:
         raise ValueError("E-Series controller input is empty after parsing")
 
     # loop over items and return the first valid host:port pair we can parse; if multiple are provided, log a warning.
-    
+
     for value in values:
         # Accept inputs like:
         # - 192.168.1.34,192.168.1.35
         # - c1.example.local, c1.example.local:8443
         # - 192.168.1.34:8443,192.168.1.35:8444
         # - https://ca.example.local:8443,https://cb.example.local:8444
-        
+
         if "://" in value:
             from urllib.parse import urlparse
+
             parsed = urlparse(value)
             if not parsed.hostname:
                 raise ValueError(f"Could not parse host from input: {user_input}")
@@ -374,7 +439,6 @@ def _parse_eseries_controller_and_port(user_input: list) -> Tuple[str, int]:
                 port = int(port_part.strip())
                 return host, port
         # accept bare hostnames or IPs without port; default to 8443
-        
 
     return value, 8443
 
@@ -387,7 +451,9 @@ def _safe_cert_filename(host: str) -> str:
 
 def _extract_san_entries_from_pem(pem_data: str) -> Tuple[list, list]:
     """Return (dns_names, ip_names) parsed from certificate SAN."""
-    with tempfile.NamedTemporaryFile(mode="w", suffix=".crt", delete=False, encoding="utf-8") as tmp:
+    with tempfile.NamedTemporaryFile(
+        mode="w", suffix=".crt", delete=False, encoding="utf-8"
+    ) as tmp:
         tmp.write(pem_data)
         tmp_path = tmp.name
 
@@ -412,9 +478,9 @@ def _extract_san_entries_from_pem(pem_data: str) -> Tuple[list, list]:
         parts = [p.strip() for p in line.split(",")]
         for part in parts:
             if part.startswith("DNS:"):
-                dns_names.append(part[len("DNS:"):].strip())
+                dns_names.append(part[len("DNS:") :].strip())
             elif part.startswith("IP Address:"):
-                ip_names.append(part[len("IP Address:"):].strip())
+                ip_names.append(part[len("IP Address:") :].strip())
 
     return dns_names, ip_names
 
@@ -446,7 +512,9 @@ def _host_matches_san(host: str, dns_names: list, ip_names: list) -> bool:
     return False
 
 
-def maybe_download_eseries_certificate(download_mode: str = "auto", eseries_controller: str = ""):
+def maybe_download_eseries_certificate(
+    download_mode: str = "auto", eseries_controller: str = ""
+):
     """Optionally download E-Series endpoint certificate and store it for Collector trust use.
 
     Stores cert(s) in:
@@ -458,14 +526,18 @@ def maybe_download_eseries_certificate(download_mode: str = "auto", eseries_cont
     mode = (download_mode or "auto").strip().lower()
 
     if mode not in ("auto", "yes", "no"):
-        logging.warning("Invalid --download-eseries-cert value '%s'. Using 'auto'.", download_mode)
+        logging.warning(
+            "Invalid --download-eseries-cert value '%s'. Using 'auto'.", download_mode
+        )
         mode = "auto"
 
     if mode == "no":
-        logging.info("Skipped E-Series certificate download (--download-eseries-cert=no).")
+        logging.info(
+            "Skipped E-Series certificate download (--download-eseries-cert=no)."
+        )
         return
 
-    # endpoint may be a comma-separated list of two controllers; if two are provided loop over both and save certs to different files with hostnames in the name; if one is provided, use it for all.   
+    # endpoint may be a comma-separated list of two controllers; if two are provided loop over both and save certs to different files with hostnames in the name; if one is provided, use it for all.
     # create endpoint_list from single item or comma-separated two items; strip whitespace and ignore empty items.
     endpoint_list = []
     if eseries_controller:
@@ -477,18 +549,30 @@ def maybe_download_eseries_certificate(download_mode: str = "auto", eseries_cont
     if not endpoint_list:
         if mode == "yes":
             if not sys.stdin.isatty():
-                logging.warning("--download-eseries-cert=yes set without --eseries-controllers in non-interactive mode; skipping download.")
+                logging.warning(
+                    "--download-eseries-cert=yes set without --eseries-controllers in non-interactive mode; skipping download."
+                )
                 return
-            user_input = input("E-Series host or URL (example: 192.168.1.34 or https://santricity.example.local:443): ").strip()
+            user_input = input(
+                "E-Series host or URL (example: 192.168.1.34 or https://santricity.example.local:443): "
+            ).strip()
         else:
             if not sys.stdin.isatty():
-                logging.info("Non-interactive session detected. Skipping optional E-Series cert download.")
+                logging.info(
+                    "Non-interactive session detected. Skipping optional E-Series cert download."
+                )
                 return
-            answer = input("Do you want to download certificate from E-Series (n/Y): ").strip().lower()
+            answer = (
+                input("Do you want to download certificate from E-Series (n/Y): ")
+                .strip()
+                .lower()
+            )
             if answer in ("n", "no"):
                 logging.info("Skipped E-Series certificate download by user choice.")
                 return
-            user_input = input("E-Series host or URL (example: 192.168.1.34 or https://santricity.example.local:443): ").strip()
+            user_input = input(
+                "E-Series host or URL (example: 192.168.1.34 or https://santricity.example.local:443): "
+            ).strip()
 
         for item in user_input.split(","):
             item = item.strip()
@@ -496,7 +580,9 @@ def maybe_download_eseries_certificate(download_mode: str = "auto", eseries_cont
                 endpoint_list.append(item)
 
     if not endpoint_list:
-        logging.warning("No E-Series host provided. Skipping E-Series certificate download.")
+        logging.warning(
+            "No E-Series host provided. Skipping E-Series certificate download."
+        )
         return
 
     # loop over endpoint_list and process each; if empty, prompt user if in interactive mode, otherwise skip.
@@ -505,7 +591,9 @@ def maybe_download_eseries_certificate(download_mode: str = "auto", eseries_cont
             host, port = _parse_eseries_controller_and_port([endpoint])
             pem_data = ssl.get_server_certificate((host, port))
         except Exception as exc:
-            logging.error("Failed to download E-Series certificate from %s: %s", endpoint, exc)
+            logging.error(
+                "Failed to download E-Series certificate from %s: %s", endpoint, exc
+            )
             continue
 
         try:
@@ -517,9 +605,14 @@ def maybe_download_eseries_certificate(download_mode: str = "auto", eseries_cont
                     host,
                 )
                 if dns_names or ip_names:
-                    logging.warning("Certificate SAN entries: DNS=%s IP=%s", dns_names, ip_names)
+                    logging.warning(
+                        "Certificate SAN entries: DNS=%s IP=%s", dns_names, ip_names
+                    )
         except Exception as exc:
-            logging.warning("Could not inspect SAN entries in downloaded E-Series certificate: %s", exc)
+            logging.warning(
+                "Could not inspect SAN entries in downloaded E-Series certificate: %s",
+                exc,
+            )
 
         cert_name = _safe_cert_filename(host) + ".crt"
 
@@ -540,30 +633,44 @@ def maybe_download_eseries_certificate(download_mode: str = "auto", eseries_cont
         _write_text_file(runtime_certs_dir / "eseries_ca.crt", pem_data)
 
         logging.info("Saved E-Series certificate(s) to %s", eseries_cert_path)
-        logging.info("Synced E-Series trust cert to ./certs/eseries_ca.crt and ./eseries/certs/eseries_ca.crt")
+        logging.info(
+            "Synced E-Series trust cert to ./certs/eseries_ca.crt and ./eseries/certs/eseries_ca.crt"
+        )
 
 
 if __name__ == "__main__":
     import argparse
-    parser = argparse.ArgumentParser(description="Generate CA and per-service TLS certificates.")
-    parser.add_argument("--service", choices=["all", "grafana", "eseries", "proxy", "ca", "vm"], default="all", help="Which certs to generate")
+
+    parser = argparse.ArgumentParser(
+        description="Generate CA and per-service TLS certificates."
+    )
+    parser.add_argument(
+        "--service",
+        choices=["all", "grafana", "eseries", "proxy", "ca", "vm"],
+        default="all",
+        help="Which certs to generate",
+    )
     parser.add_argument(
         "--download-eseries-cert",
         choices=["auto", "yes", "no"],
         default="auto",
-        help="Download E-Series endpoint cert: auto=interactive prompt, yes=force download, no=skip.")
+        help="Download E-Series endpoint cert: auto=interactive prompt, yes=force download, no=skip.",
+    )
     parser.add_argument(
         "--eseries-controllers",
         default="",
-        help="E-Series controller(s) or management URLs for certificate download (e.g. s194,s195 or https://controller.example.local:9443). Comma-separated if two.")
+        help="E-Series controller(s) or management URLs for certificate download (e.g. s194,s195 or https://controller.example.local:9443). Comma-separated if two.",
+    )
     parser.add_argument(
         "--use-sudo",
         action="store_true",
-        help="Use sudo fallback for file writes when permission errors occur.")
+        help="Use sudo fallback for file writes when permission errors occur.",
+    )
     parser.add_argument(
         "--force-regenerate",
         action="store_true",
-        help="Regenerate certificates even if they already exist (recommended after CA extension changes).")
+        help="Regenerate certificates even if they already exist (recommended after CA extension changes).",
+    )
     args = parser.parse_args()
 
     USE_SUDO = args.use_sudo
@@ -582,7 +689,7 @@ if __name__ == "__main__":
         copy_ca_to_all()
     elif args.service == "proxy":
         create_proxy_config()
-        copy_ca_to_all()        
+        copy_ca_to_all()
     else:
         create_certificates()
         create_grafana_config()
@@ -591,4 +698,6 @@ if __name__ == "__main__":
         copy_ca_to_all()
 
     # Optional E-Series trust certificate bootstrap for EPA.
-    maybe_download_eseries_certificate(args.download_eseries_cert, args.eseries_controllers)
+    maybe_download_eseries_certificate(
+        args.download_eseries_cert, args.eseries_controllers
+    )

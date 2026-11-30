@@ -17,7 +17,10 @@ class HostPerformanceMetrics(TransportMetrics):
 
     def _fetch(self, session, url, definition):
         return get_analyzed_statistics(
-            session, url, definition["identity_keys"], self.statistics_fetch_time,
+            session,
+            url,
+            definition["identity_keys"],
+            self.statistics_fetch_time,
         )
 
     @staticmethod
@@ -31,8 +34,11 @@ class HostPerformanceMetrics(TransportMetrics):
                     "070000000000000000000001": "A",
                     "070000000000000000000002": "B",
                 }.get(identities[index], identities[index])
-            base_labels = [str(system_info.get("wwn") or system_info.get("id")),
-                           str(system_info.get("name") or "unknown"), *identities]
+            base_labels = [
+                str(system_info.get("wwn") or system_info.get("id")),
+                str(system_info.get("name") or "unknown"),
+                *identities,
+            ]
             for path, suffix, kind, extra_labels in definition["fields"]:
                 value = row.get(path[0])
                 if isinstance(value, bool) or not isinstance(value, (str, int, float)):
@@ -44,13 +50,19 @@ class HostPerformanceMetrics(TransportMetrics):
                 if not math.isfinite(value) or value < 0:
                     continue
                 if suffix == "throughput_bytes_per_second":
-                    value *= 1024 ** 2
-                elif suffix in ("response_time_seconds", "response_time_stddev_seconds", "observed_timestamp_seconds"):
+                    value *= 1024**2
+                elif suffix in (
+                    "response_time_seconds",
+                    "response_time_stddev_seconds",
+                    "observed_timestamp_seconds",
+                ):
                     value /= 1000
                 elif suffix == "response_time_max_seconds":
                     value /= 1_000_000
                 if not math.isfinite(value):
                     continue
-                labels = tuple(base_labels + [extra_labels[key] for key in sorted(extra_labels)])
+                labels = tuple(
+                    base_labels + [extra_labels[key] for key in sorted(extra_labels)]
+                )
                 samples.append((f"{definition['prefix']}_{suffix}", labels, value))
         return tuple(samples)

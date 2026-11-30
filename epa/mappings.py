@@ -2,20 +2,24 @@ import re
 
 _str_to_int_was_here = True
 
+
 def _str_to_int(val):
     try:
         return int(val)
     except Exception:
         return 0
 
+
 def _str_to_datetime(val):
     return val
+
 
 def _remove_trailing_bytes(val):
     try:
         return int(val[:-5])
     except Exception:
         return 0
+
 
 def _to_integer(value):
     try:
@@ -25,12 +29,14 @@ def _to_integer(value):
     except (ValueError, TypeError):
         return value
 
+
 def normalize_key(key):
     """Normalize arbitrary keys to stable snake_case identifiers."""
     normalized = str(key).strip().lower()
     normalized = re.sub(r"[^a-z0-9]+", "_", normalized)
     normalized = re.sub(r"_+", "_", normalized).strip("_")
     return normalized or "unknown_key"
+
 
 def _metadata_kv_list_to_string(value):
     if not isinstance(value, list):
@@ -47,10 +53,12 @@ def _metadata_kv_list_to_string(value):
         pairs.append(f"{key}={val}")
     return ";".join(pairs)
 
+
 def _list_to_delimited_string(value, delimiter=";"):
     if not isinstance(value, list):
         return value
     return delimiter.join(str(item) for item in value)
+
 
 SNAPSHOT_IMAGES_MAPPING = [
     ("activeCOW", "is_active_cow", None),
@@ -67,9 +75,17 @@ SNAPSHOT_IMAGES_MAPPING = [
     ("pitRef", "pit_ref", None),
     ("pitSequenceNumber", "pit_sequence_number", _to_integer),
     ("pitTimestamp", "pit_timestamp", _to_integer),
-    ("repositoryCapacityUtilization", "repository_capacity_utilization_percent", _to_integer),
-    ("repositoryCapacityUtilization", "repository_capacity_utilization_bytes", _to_integer),
-    ("status", "status", None)
+    (
+        "repositoryCapacityUtilization",
+        "repository_capacity_utilization_percent",
+        _to_integer,
+    ),
+    (
+        "repositoryCapacityUtilization",
+        "repository_capacity_utilization_bytes",
+        _to_integer,
+    ),
+    ("status", "status", None),
 ]
 
 SNAPSHOT_GROUPS_MAPPING = [
@@ -95,7 +111,7 @@ SNAPSHOT_GROUPS_MAPPING = [
     ("rollbackStatus", "rollback_status", None),
     ("snapshotCount", "snapshot_count", None),
     ("status", "status", None),
-    ("volcopyId", "volcopy_id", None)
+    ("volcopyId", "volcopy_id", None),
 ]
 
 SNAPSHOT_VOLUMES_MAPPING = [
@@ -136,7 +152,7 @@ SNAPSHOT_VOLUMES_MAPPING = [
     ("volumeCopySource", "is_volume_copy_source", None),
     ("volumeCopyTarget", "is_volume_copy_target", None),
     ("volumeFull", "is_volume_full", None),
-    ("worldWideName", "world_wide_name", None)
+    ("worldWideName", "world_wide_name", None),
 ]
 
 REPOSITORIES_CONCAT_MAPPING = [
@@ -145,18 +161,22 @@ REPOSITORIES_CONCAT_MAPPING = [
     ("memberCount", "member_count", None),
     ("aggregateCapacity", "aggregate_capacity_bytes", _to_integer),
     ("mediaScanParams_enable", "media_scan_params_enable", None),
-    ("mediaScanParams_parityValidationEnable", "media_scan_params_parity_validation_enable", None),
+    (
+        "mediaScanParams_parityValidationEnable",
+        "media_scan_params_parity_validation_enable",
+        None,
+    ),
     ("memberRefs", "member_refs", _list_to_delimited_string),
     ("baseObjectType", "base_object_type", None),
     ("baseObjectId", "base_object_id", None),
-    ("id", "id", None)
+    ("id", "id", None),
 ]
 
 SNAPSHOT_GROUP_REPOSITORY_UTILIZATION_MAPPING = [
     ("enrich_groupRef", "group_name", None),
     ("pitGroupBytesUsed", "pit_group_bytes_used", _to_integer),
     ("pitGroupBytesAvailable", "pit_group_bytes_available", _to_integer),
-    ("groupRef", "group_ref", None)
+    ("groupRef", "group_ref", None),
 ]
 
 SNAPSHOT_VOLUMES_REPOSITORY_UTILIZATION_MAPPING = [
@@ -205,7 +225,7 @@ CONFIG_VOLUMES_MAPPING = [
     ("blkSize", "block_size", None),
     ("capacity", "capacity", int),
     ("segmentSize", "segment_size", None),
-    ("mediaScan_enable", "media_scan_enable", None), 
+    ("mediaScan_enable", "media_scan_enable", None),
     ("mediaScan_parityValidationEnable", "media_scan_parity_validation_enable", None),
     ("volumeRef", "volume_ref", None),
     ("status", "status", None),
@@ -226,7 +246,11 @@ CONFIG_VOLUMES_MAPPING = [
     ("remoteMirrorTarget", "is_remote_mirror_target", None),
     ("diskPool", "is_disk_pool", None),
     ("flashCached", "is_flash_cached", None),
-    ("metadata","metadata", lambda v: _metadata_kv_list_to_string(v)), # list[{"key":...,"value":...}] -> "key=value;..."
+    (
+        "metadata",
+        "metadata",
+        lambda v: _metadata_kv_list_to_string(v),
+    ),  # list[{"key":...,"value":...}] -> "key=value;..."
     ("dataAssurance", "is_data_assurance_enabled", None),
     ("objectType", "object_type", None),
     ("totalSizeInBytes", "total_size_in_bytes", int),
@@ -237,7 +261,7 @@ CONFIG_VOLUMES_MAPPING = [
     ("mapped_host_count", "mapped_host_count", int),
     ("listOfMappings_lunMappingRef", "lun_mapping_ref", None),
     ("listOfMappings_lun", "lun", int),
-    ("listOfMappings_ssid", "ssid", int)
+    ("listOfMappings_ssid", "ssid", int),
 ]
 
 STORAGE_POOLS_MAPPING = [
@@ -263,7 +287,7 @@ STORAGE_POOLS_MAPPING = [
     ("blkSizeSupported_4096", "block_size_supported_4096", None),
     ("volumeGroupData_type", "volume_group_type", None),
     ("extents_rawCapacity", "extents_raw_capacity", int),
-    ("extents_raidLevel", "raid_level", None)
+    ("extents_raidLevel", "raid_level", None),
 ]
 
 
@@ -271,7 +295,7 @@ HOST_GROUPS_MAPPING = [
     ("id", "id", None),
     ("clusterRef", "cluster_ref", None),
     ("label", "label", None),
-    ("name", "name", None)
+    ("name", "name", None),
 ]
 
 HOSTS_MAPPING = [
@@ -283,12 +307,17 @@ HOSTS_MAPPING = [
     ("clusterRef", "cluster_ref", None),
     ("isSAControlled", "is_sa_controlled", None),
     ("confirmLUNMappingCreation", "confirm_lun_mapping_creation", None),
-    ("protectionInformationCapableAccessMethod", "protection_information_capable_access_method", None),
+    (
+        "protectionInformationCapableAccessMethod",
+        "protection_information_capable_access_method",
+        None,
+    ),
     ("isLargeBlockFormatHost", "is_large_block_format_host", None),
-    ("isLun0Restricted", "is_lun0_restricted", None)
+    ("isLun0Restricted", "is_lun0_restricted", None),
 ]
 
 GLOBAL_ID_CACHE = {}
+
 
 def apply_mapping(item, mapping):
     """
@@ -303,7 +332,11 @@ def apply_mapping(item, mapping):
             if source_id_val == "0000000000000000000000000000000000000000":
                 val = "none"
             else:
-                val = GLOBAL_ID_CACHE.get(source_id_val, "unknown") if source_id_val else "unknown"
+                val = (
+                    GLOBAL_ID_CACHE.get(source_id_val, "unknown")
+                    if source_id_val
+                    else "unknown"
+                )
             if coercion_func is not None:
                 val = coercion_func(val)
             result[new_key] = val
@@ -313,6 +346,7 @@ def apply_mapping(item, mapping):
                 val = coercion_func(val)
             result[new_key] = val
     return result
+
 
 def flatten_dict_one_level(item):
     """
@@ -328,13 +362,18 @@ def flatten_dict_one_level(item):
             result[key] = value
     return result
 
+
 def extract_tag_keys(mapping):
     """Returns a list of final keys that are tags (coercion is None or string-producing)."""
     return [new_key for orig, new_key, coerc in mapping if coercion_func_is_tag(coerc)]
 
+
 def extract_field_keys(mapping):
     """Returns a list of final keys that are fields (numeric)."""
-    return [new_key for orig, new_key, coerc in mapping if not coercion_func_is_tag(coerc)]
+    return [
+        new_key for orig, new_key, coerc in mapping if not coercion_func_is_tag(coerc)
+    ]
+
 
 def coercion_func_is_tag(coercion_func):
     """If there's no coercion or it coerces to a string, it's a tag/label."""
@@ -347,46 +386,54 @@ def coercion_func_is_tag(coercion_func):
 
 # System overview metrics
 STORAGE_SYSTEM_INFO_KEYS = [
-  ("name", "name", None),
-  ("wwn", "world_wide_name", None),
-  ("passwordStatus", "password_status", None),
-  ("passwordSet", "is_password_set", None),
-  ("status", "status", None),
-  ("certificateStatus", "certificate_status", None),
-  ("ip1", "ip_address_1", None),
-  ("traceEnabled", "is_trace_enabled", None),
-  ("model", "model", None),
-  ("resourceProvisionedVolumesEnabled", "is_resource_provisioned_volumes_enabled", None),
-  ("bootVersion", "boot_version", None),
-  ("nvsramVersion", "nvsram_version", None),
-  ("chassisSerialNumber", "chassis_serial_number", None),
-  ("driveChannelPortDisabled", "is_drive_channel_port_disabled", None),
-  ("recoveryModeEnabled", "is_recovery_mode_enabled", None),
-  ("autoLoadBalancingEnabled", "is_auto_load_balancing_enabled", None),
-  ("hostConnectivityReportingEnabled", "is_host_connectivity_reporting_enabled", None),
-  ("remoteMirroringEnabled", "is_remote_mirroring_enabled", None),
-  ("fcRemoteMirroringState", "fc_remote_mirroring_state", None),
-  ("asupEnabled", "is_asup_enabled", None),
-  ("securityKeyEnabled", "is_security_key_enabled", None),
-  ("externalKeyEnabled", "is_external_key_enabled", None),
-  ("simplexModeEnabled", "is_simplex_mode_enabled", None),
-  ("invalidSystemConfig", "has_invalid_system_config", None),
+    ("name", "name", None),
+    ("wwn", "world_wide_name", None),
+    ("passwordStatus", "password_status", None),
+    ("passwordSet", "is_password_set", None),
+    ("status", "status", None),
+    ("certificateStatus", "certificate_status", None),
+    ("ip1", "ip_address_1", None),
+    ("traceEnabled", "is_trace_enabled", None),
+    ("model", "model", None),
+    (
+        "resourceProvisionedVolumesEnabled",
+        "is_resource_provisioned_volumes_enabled",
+        None,
+    ),
+    ("bootVersion", "boot_version", None),
+    ("nvsramVersion", "nvsram_version", None),
+    ("chassisSerialNumber", "chassis_serial_number", None),
+    ("driveChannelPortDisabled", "is_drive_channel_port_disabled", None),
+    ("recoveryModeEnabled", "is_recovery_mode_enabled", None),
+    ("autoLoadBalancingEnabled", "is_auto_load_balancing_enabled", None),
+    (
+        "hostConnectivityReportingEnabled",
+        "is_host_connectivity_reporting_enabled",
+        None,
+    ),
+    ("remoteMirroringEnabled", "is_remote_mirroring_enabled", None),
+    ("fcRemoteMirroringState", "fc_remote_mirroring_state", None),
+    ("asupEnabled", "is_asup_enabled", None),
+    ("securityKeyEnabled", "is_security_key_enabled", None),
+    ("externalKeyEnabled", "is_external_key_enabled", None),
+    ("simplexModeEnabled", "is_simplex_mode_enabled", None),
+    ("invalidSystemConfig", "has_invalid_system_config", None),
 ]
 
 STORAGE_SYSTEM_GAUGE_KEYS = [
-  ("driveCount", "drive_count", None),
-  ("trayCount", "tray_count", None),
-  ("usedPoolSpace", "used_pool_space", _str_to_int),
-  ("freePoolSpace", "free_pool_space", _str_to_int),
-  ("unconfiguredSpace", "unconfigured_space", _str_to_int),
-  ("hotSpareCount", "hot_spare_count", None),
-  ("hostSparesUsed", "host_spares_used", None),
-  ("mediaScanPeriod", "media_scan_period_days", None),
-  ("definedPartitionCount", "defined_partition_count", None),
-  ("unconfiguredSpaceAsStrings", "unconfigured_space_bytes", _str_to_int),
-  ("freePoolSpaceAsString", "free_pool_space_bytes", _str_to_int),
-  ("hotSpareSizeAsString", "hot_spare_size_bytes", _str_to_int),
-  ("usedPoolSpaceAsString", "used_pool_space_bytes", _str_to_int),
+    ("driveCount", "drive_count", None),
+    ("trayCount", "tray_count", None),
+    ("usedPoolSpace", "used_pool_space", _str_to_int),
+    ("freePoolSpace", "free_pool_space", _str_to_int),
+    ("unconfiguredSpace", "unconfigured_space", _str_to_int),
+    ("hotSpareCount", "hot_spare_count", None),
+    ("hostSparesUsed", "host_spares_used", None),
+    ("mediaScanPeriod", "media_scan_period_days", None),
+    ("definedPartitionCount", "defined_partition_count", None),
+    ("unconfiguredSpaceAsStrings", "unconfigured_space_bytes", _str_to_int),
+    ("freePoolSpaceAsString", "free_pool_space_bytes", _str_to_int),
+    ("hotSpareSizeAsString", "hot_spare_size_bytes", _str_to_int),
+    ("usedPoolSpaceAsString", "used_pool_space_bytes", _str_to_int),
 ]
 
 HOST_PERFORMANCE_FIELDS = [
@@ -398,13 +445,29 @@ HOST_PERFORMANCE_FIELDS = [
         ("combinedIOps", "iops", {"operation": "combined"}),
         ("readThroughput", "throughput_bytes_per_second", {"direction": "read"}),
         ("writeThroughput", "throughput_bytes_per_second", {"direction": "write"}),
-        ("combinedThroughput", "throughput_bytes_per_second", {"direction": "combined"}),
+        (
+            "combinedThroughput",
+            "throughput_bytes_per_second",
+            {"direction": "combined"},
+        ),
         ("readResponseTime", "response_time_seconds", {"operation": "read"}),
         ("writeResponseTime", "response_time_seconds", {"operation": "write"}),
         ("combinedResponseTime", "response_time_seconds", {"operation": "combined"}),
-        ("readResponseTimeStdDev", "response_time_stddev_seconds", {"operation": "read"}),
-        ("writeResponseTimeStdDev", "response_time_stddev_seconds", {"operation": "write"}),
-        ("combinedResponseTimeStdDev", "response_time_stddev_seconds", {"operation": "combined"}),
+        (
+            "readResponseTimeStdDev",
+            "response_time_stddev_seconds",
+            {"operation": "read"},
+        ),
+        (
+            "writeResponseTimeStdDev",
+            "response_time_stddev_seconds",
+            {"operation": "write"},
+        ),
+        (
+            "combinedResponseTimeStdDev",
+            "response_time_stddev_seconds",
+            {"operation": "combined"},
+        ),
         ("averageReadOpSize", "average_io_size_bytes", {"operation": "read"}),
         ("averageWriteOpSize", "average_io_size_bytes", {"operation": "write"}),
         ("readOps", "operations_per_interval", {"operation": "read"}),
@@ -424,13 +487,27 @@ HOST_PERFORMANCE_METRIC_DEFS = {
         "labels": ["sys_id", "sys_name"] + labels,
     }
     for measurement, endpoint, prefix, identities, labels in (
-        ("host_performance", "host-statistics", "eseries_host",
-         ("hostId",), ["host_id"]),
-        ("host_interface_performance", "host-interface-statistics", "eseries_host_interface",
-         ("hostId", "controllerId", "interfaceId"), ["host_id", "controller_id", "interface_id"]),
-        ("host_interface_lun_performance", "host-interface-lun-statistics", "eseries_host_interface_lun",
-         ("hostId", "controllerId", "interfaceId", "volumeId"),
-         ["host_id", "controller_id", "interface_id", "volume_id"]),
+        (
+            "host_performance",
+            "host-statistics",
+            "eseries_host",
+            ("hostId",),
+            ["host_id"],
+        ),
+        (
+            "host_interface_performance",
+            "host-interface-statistics",
+            "eseries_host_interface",
+            ("hostId", "controllerId", "interfaceId"),
+            ["host_id", "controller_id", "interface_id"],
+        ),
+        (
+            "host_interface_lun_performance",
+            "host-interface-lun-statistics",
+            "eseries_host_interface_lun",
+            ("hostId", "controllerId", "interfaceId", "volumeId"),
+            ["host_id", "controller_id", "interface_id", "volume_id"],
+        ),
     )
 }
 
@@ -442,15 +519,30 @@ TRANSPORT_METRIC_DEFS = {
         "fields": [
             (("totalControllerCount",), "controllers", "gauge", {}),
             (("keepAliveTimeouts",), "keep_alive_timeouts_total", "counter", {}),
-            (("maxIoQueuesConnectFailures",), "connection_limit_failures_total", "counter", {"limit": "io_queues"}),
-            (("maxControllerConnectFailures",), "connection_limit_failures_total", "counter", {"limit": "controllers"}),
+            (
+                ("maxIoQueuesConnectFailures",),
+                "connection_limit_failures_total",
+                "counter",
+                {"limit": "io_queues"},
+            ),
+            (
+                ("maxControllerConnectFailures",),
+                "connection_limit_failures_total",
+                "counter",
+                {"limit": "controllers"},
+            ),
             (("nvmeControllerResets",), "controller_resets_total", "counter", {}),
             (("nvmeControllerShutdowns",), "controller_shutdowns_total", "counter", {}),
-        ] + [
+        ]
+        + [
             ((source, field), metric, "counter", dict(queue=queue, **labels))
             for source, queue in (("adminQueue", "admin"), ("ioQueue", "io"))
             for field, metric, labels in (
-                ("successfulConnectRequests", "queue_successful_connect_requests_total", {}),
+                (
+                    "successfulConnectRequests",
+                    "queue_successful_connect_requests_total",
+                    {},
+                ),
                 ("connectionFailures", "queue_connection_failures_total", {}),
                 ("disconnects", "queue_disconnects_total", {}),
                 ("commandsGoodStatus", "queue_commands_total", {"status": "good"}),
@@ -469,10 +561,22 @@ TRANSPORT_METRIC_DEFS = {
                 ("unrecoveredLinkErrors", "unrecovered_link_errors_total"),
                 ("rxPacketErrors", "receive_packet_errors_total"),
                 ("rxEbpDelimitedPackets", "receive_ebp_delimited_packets_total"),
-                ("txPortDownPacketDiscards", "transmit_port_down_packet_discards_total"),
-                ("txConstraintErrorPacketDiscards", "transmit_constraint_error_packet_discards_total"),
-                ("rxConstraintErrorPacketDiscards", "receive_constraint_error_packet_discards_total"),
-                ("rxSubnetManagementDroppedPackets", "receive_subnet_management_dropped_packets_total"),
+                (
+                    "txPortDownPacketDiscards",
+                    "transmit_port_down_packet_discards_total",
+                ),
+                (
+                    "txConstraintErrorPacketDiscards",
+                    "transmit_constraint_error_packet_discards_total",
+                ),
+                (
+                    "rxConstraintErrorPacketDiscards",
+                    "receive_constraint_error_packet_discards_total",
+                ),
+                (
+                    "rxSubnetManagementDroppedPackets",
+                    "receive_subnet_management_dropped_packets_total",
+                ),
                 ("txTotalBytes", "transmit_bytes_total"),
                 ("rxTotalBytes", "receive_bytes_total"),
                 ("txTotalPackets", "transmit_packets_total"),
@@ -484,24 +588,45 @@ TRANSPORT_METRIC_DEFS = {
         "endpoint": "/nvme-tcp/kernel-statistics",
         "prefix": "eseries_nvme_tcp_kernel",
         "fields": [
-            (("kernelEthernetStatistics", "ethernetRxStatistics", source),
-             f"receive_{metric}_total", "counter", {})
-            for source, metric in (
-                ("bytes", "bytes"), ("packets", "packets"), ("errors", "errors"),
-                ("dropped", "dropped_packets"), ("crcErrors", "crc_errors"),
-                ("fifoErrors", "fifo_errors"), ("frameErrors", "frame_errors"),
-                ("lengthErrors", "length_errors"), ("missedErrors", "missed_errors"),
-                ("multicast", "multicast_packets"), ("overErrors", "over_errors"),
+            (
+                ("kernelEthernetStatistics", "ethernetRxStatistics", source),
+                f"receive_{metric}_total",
+                "counter",
+                {},
             )
-        ] + [
-            (("kernelEthernetStatistics", "ethernetTxStatistics", source),
-             f"transmit_{metric}_total", "counter", {})
             for source, metric in (
-                ("bytes", "bytes"), ("packets", "packets"), ("errors", "errors"),
-                ("dropped", "dropped_packets"), ("abortedErrors", "aborted_errors"),
-                ("carrierChanges", "carrier_changes"), ("carrierErrors", "carrier_errors"),
-                ("collisions", "collisions"), ("fifoErrors", "fifo_errors"),
-                ("heartbeatErrors", "heartbeat_errors"), ("windowErrors", "window_errors"),
+                ("bytes", "bytes"),
+                ("packets", "packets"),
+                ("errors", "errors"),
+                ("dropped", "dropped_packets"),
+                ("crcErrors", "crc_errors"),
+                ("fifoErrors", "fifo_errors"),
+                ("frameErrors", "frame_errors"),
+                ("lengthErrors", "length_errors"),
+                ("missedErrors", "missed_errors"),
+                ("multicast", "multicast_packets"),
+                ("overErrors", "over_errors"),
+            )
+        ]
+        + [
+            (
+                ("kernelEthernetStatistics", "ethernetTxStatistics", source),
+                f"transmit_{metric}_total",
+                "counter",
+                {},
+            )
+            for source, metric in (
+                ("bytes", "bytes"),
+                ("packets", "packets"),
+                ("errors", "errors"),
+                ("dropped", "dropped_packets"),
+                ("abortedErrors", "aborted_errors"),
+                ("carrierChanges", "carrier_changes"),
+                ("carrierErrors", "carrier_errors"),
+                ("collisions", "collisions"),
+                ("fifoErrors", "fifo_errors"),
+                ("heartbeatErrors", "heartbeat_errors"),
+                ("windowErrors", "window_errors"),
             )
         ],
     },
@@ -509,271 +634,509 @@ TRANSPORT_METRIC_DEFS = {
 
 
 PROMETHEUS_METRICS_CONFIG = {
-    'disks': {
-        'iops': {
-            'name': 'eseries_disk_iops_total',
-            'desc': 'Total IOPS for disk',
-            'labels': ['sys_id', 'sys_name', 'sys_tray', 'sys_tray_slot', 'vol_group_name']
+    "disks": {
+        "iops": {
+            "name": "eseries_disk_iops_total",
+            "desc": "Total IOPS for disk",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "sys_tray",
+                "sys_tray_slot",
+                "vol_group_name",
+            ],
         },
-        'throughput': {
-            'name': 'eseries_disk_throughput_bytes_per_second',
-            'desc': 'Deprecated: legacy disk throughput values are MiB/s despite this metric name; use eseries_disk_throughput_mebibytes_per_second',
-            'labels': ['sys_id', 'sys_name', 'sys_tray', 'sys_tray_slot', 'vol_group_name', 'direction']
+        "throughput": {
+            "name": "eseries_disk_throughput_bytes_per_second",
+            "desc": "Deprecated: legacy disk throughput values are MiB/s despite this metric name; use eseries_disk_throughput_mebibytes_per_second",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "sys_tray",
+                "sys_tray_slot",
+                "vol_group_name",
+                "direction",
+            ],
         },
-        'throughput_mib': {
-            'name': 'eseries_disk_throughput_mebibytes_per_second',
-            'desc': 'Analyzed disk throughput in mebibytes per second (MiB/s)',
-            'labels': ['sys_id', 'sys_name', 'sys_tray', 'sys_tray_slot', 'vol_group_name', 'direction']
+        "throughput_mib": {
+            "name": "eseries_disk_throughput_mebibytes_per_second",
+            "desc": "Analyzed disk throughput in mebibytes per second (MiB/s)",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "sys_tray",
+                "sys_tray_slot",
+                "vol_group_name",
+                "direction",
+            ],
         },
-        'response_time': {
-            'name': 'eseries_disk_response_time_seconds',
-            'desc': 'Disk response time in seconds',
-            'labels': ['sys_id', 'sys_name', 'sys_tray', 'sys_tray_slot', 'vol_group_name', 'operation']
+        "response_time": {
+            "name": "eseries_disk_response_time_seconds",
+            "desc": "Disk response time in seconds",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "sys_tray",
+                "sys_tray_slot",
+                "vol_group_name",
+                "operation",
+            ],
         },
-        'ssd_wear': {
-            'name': 'eseries_disk_ssd_wear_percent',
-            'desc': 'SSD wear level percentage',
-            'labels': ['sys_id', 'sys_name', 'sys_tray', 'sys_tray_slot', 'vol_group_name', 'metric']
+        "ssd_wear": {
+            "name": "eseries_disk_ssd_wear_percent",
+            "desc": "SSD wear level percentage",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "sys_tray",
+                "sys_tray_slot",
+                "vol_group_name",
+                "metric",
+            ],
+        },
+    },
+    "controllers": {
+        "iops": {
+            "name": "eseries_controller_iops_total",
+            "desc": "Controller IOPS",
+            "labels": ["sys_id", "sys_name", "controller_id", "operation"],
+        },
+        "throughput": {
+            "name": "eseries_controller_throughput_bytes_per_second",
+            "desc": "Controller throughput in bytes/sec",
+            "labels": ["sys_id", "sys_name", "controller_id", "direction"],
+        },
+        "cpu_utilization": {
+            "name": "eseries_controller_cpu_utilization_percent",
+            "desc": "Controller CPU utilization",
+            "labels": ["sys_id", "sys_name", "controller_id", "metric"],
+        },
+        "cache_hit": {
+            "name": "eseries_controller_cache_hit_percent",
+            "desc": "Controller cache hit percentage",
+            "labels": ["sys_id", "sys_name", "controller_id"],
+        },
+    },
+    "volumes": {
+        "iops": {
+            "name": "eseries_volume_iops_total",
+            "desc": "Volume IOPS",
+            "labels": ["sys_id", "sys_name", "vol_name", "operation"],
+        },
+        "raw_stats": {
+            "name": "eseries_volume_stat_total",
+            "desc": "Raw volume statistics counters from the array",
+            "labels": ["sys_id", "sys_name", "vol_name", "stat"],
+        },
+        "throughput": {
+            "name": "eseries_volume_throughput_bytes_per_second",
+            "desc": "Volume throughput in bytes/sec",
+            "labels": ["sys_id", "sys_name", "vol_name", "direction"],
+        },
+        "response_time": {
+            "name": "eseries_volume_response_time_seconds",
+            "desc": "Volume response time in seconds",
+            "labels": ["sys_id", "sys_name", "vol_name", "operation"],
+        },
+    },
+    "system_status": {
+        "epa_status": {
+            "name": "eseries_epa_status",
+            "desc": "EPA collector status (1=OK, 0=Error/Unreachable)",
+            "labels": ["sys_id", "sys_name", "endpoint"],
         }
     },
-    'controllers': {
-        'iops': {
-            'name': 'eseries_controller_iops_total',
-            'desc': 'Controller IOPS',
-            'labels': ['sys_id', 'sys_name', 'controller_id', 'operation']
+    "interface": {
+        "iops": {
+            "name": "eseries_interface_iops_total",
+            "desc": "Interface IOPS",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "interface_id",
+                "channel_type",
+                "operation",
+            ],
         },
-        'throughput': {
-            'name': 'eseries_controller_throughput_bytes_per_second',
-            'desc': 'Controller throughput in bytes/sec',
-            'labels': ['sys_id', 'sys_name', 'controller_id', 'direction']
+        "throughput": {
+            "name": "eseries_interface_throughput_bytes_per_second",
+            "desc": "Interface throughput in bytes/sec",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "interface_id",
+                "channel_type",
+                "direction",
+            ],
         },
-        'cpu_utilization': {
-            'name': 'eseries_controller_cpu_utilization_percent',
-            'desc': 'Controller CPU utilization',
-            'labels': ['sys_id', 'sys_name', 'controller_id', 'metric']
+        "queue_depth": {
+            "name": "eseries_interface_queue_depth",
+            "desc": "Interface queue depth",
+            "labels": ["sys_id", "sys_name", "interface_id", "channel_type", "metric"],
         },
-        'cache_hit': {
-            'name': 'eseries_controller_cache_hit_percent',
-            'desc': 'Controller cache hit percentage',
-            'labels': ['sys_id', 'sys_name', 'controller_id']
+    },
+    "power": {
+        "total_power": {
+            "name": "eseries_power_consumption_watts",
+            "desc": "Total power consumption in watts",
+            "labels": ["sys_id", "sys_name"],
         }
     },
-    'volumes': {
-        'iops': {
-            'name': 'eseries_volume_iops_total',
-            'desc': 'Volume IOPS',
-            'labels': ['sys_id', 'sys_name', 'vol_name', 'operation']
-        },
-        'raw_stats': {
-            'name': 'eseries_volume_stat_total',
-            'desc': 'Raw volume statistics counters from the array',
-            'labels': ['sys_id', 'sys_name', 'vol_name', 'stat']
-        },
-        'throughput': {
-            'name': 'eseries_volume_throughput_bytes_per_second',
-            'desc': 'Volume throughput in bytes/sec',
-            'labels': ['sys_id', 'sys_name', 'vol_name', 'direction']
-        },
-        'response_time': {
-            'name': 'eseries_volume_response_time_seconds',
-            'desc': 'Volume response time in seconds',
-            'labels': ['sys_id', 'sys_name', 'vol_name', 'operation']
+    "temp": {
+        "temperature": {
+            "name": "eseries_temperature_celsius",
+            "desc": "Temperature in Celsius",
+            "labels": ["sys_id", "sys_name", "sensor", "sensor_seq"],
         }
     },
-    'system_status': {
-        'epa_status': {
-            'name': 'eseries_epa_status',
-            'desc': 'EPA collector status (1=OK, 0=Error/Unreachable)',
-            'labels': ['sys_id', 'sys_name', 'endpoint']
-        }
-    },
-    'interface': {
-        'iops': {
-            'name': 'eseries_interface_iops_total',
-            'desc': 'Interface IOPS',
-            'labels': ['sys_id', 'sys_name', 'interface_id', 'channel_type', 'operation']
+    "flashcache": {
+        "bytes": {
+            "name": "eseries_flashcache_bytes",
+            "desc": "Flash Cache byte metrics",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "flash_cache_id",
+                "flash_cache_name",
+                "metric",
+            ],
         },
-        'throughput': {
-            'name': 'eseries_interface_throughput_bytes_per_second',
-            'desc': 'Interface throughput in bytes/sec',
-            'labels': ['sys_id', 'sys_name', 'interface_id', 'channel_type', 'direction']
+        "blocks": {
+            "name": "eseries_flashcache_blocks_total",
+            "desc": "Flash Cache block metrics (delta)",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "flash_cache_id",
+                "flash_cache_name",
+                "metric",
+            ],
         },
-        'queue_depth': {
-            'name': 'eseries_interface_queue_depth',
-            'desc': 'Interface queue depth',
-            'labels': ['sys_id', 'sys_name', 'interface_id', 'channel_type', 'metric']
-        }
-    },
-    'power': {
-        'total_power': {
-            'name': 'eseries_power_consumption_watts',
-            'desc': 'Total power consumption in watts',
-            'labels': ['sys_id', 'sys_name']
-        }
-    },
-    'temp': {
-        'temperature': {
-            'name': 'eseries_temperature_celsius',
-            'desc': 'Temperature in Celsius',
-            'labels': ['sys_id', 'sys_name', 'sensor', 'sensor_seq']
-        }
-    },
-    'flashcache': {
-        'bytes': {
-            'name': 'eseries_flashcache_bytes',
-            'desc': 'Flash Cache byte metrics',
-            'labels': ['sys_id', 'sys_name', 'flash_cache_id', 'flash_cache_name', 'metric']
+        "ops": {
+            "name": "eseries_flashcache_ops_total",
+            "desc": "Flash Cache operations (delta)",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "flash_cache_id",
+                "flash_cache_name",
+                "metric",
+            ],
         },
-        'blocks': {
-            'name': 'eseries_flashcache_blocks_total',
-            'desc': 'Flash Cache block metrics (delta)',
-            'labels': ['sys_id', 'sys_name', 'flash_cache_id', 'flash_cache_name', 'metric']
+        "components": {
+            "name": "eseries_flashcache_components",
+            "desc": "Flash Cache related component counts",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "flash_cache_id",
+                "flash_cache_name",
+                "metric",
+            ],
         },
-        'ops': {
-            'name': 'eseries_flashcache_ops_total',
-            'desc': 'Flash Cache operations (delta)',
-            'labels': ['sys_id', 'sys_name', 'flash_cache_id', 'flash_cache_name', 'metric']
+    },
+    "failures": {
+        "active_failures": {
+            "name": "eseries_active_failures_total",
+            "desc": "Number of active failures",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "failure_type",
+                "object_type",
+                "object_ref",
+            ],
+        }
+    },
+    "config_volumes": {
+        "info": {
+            "name": "eseries_volume_info",
+            "desc": "Volume configuration info",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "wwn",
+                "label",
+                "volume_ref",
+                "volume_name",
+                "id",
+                "volume_group_ref",
+                "raid_level",
+                "status",
+                "is_disk_pool",
+                "metadata",
+            ],
         },
-        'components': {
-            'name': 'eseries_flashcache_components',
-            'desc': 'Flash Cache related component counts',
-            'labels': ['sys_id', 'sys_name', 'flash_cache_id', 'flash_cache_name', 'metric']
-        }
-    },
-    'failures': {
-        'active_failures': {
-            'name': 'eseries_active_failures_total',
-            'desc': 'Number of active failures',
-            'labels': ['sys_id', 'sys_name', 'failure_type', 'object_type', 'object_ref']
-        }
-    },
-    'config_volumes': {
-        'info': {
-            'name': 'eseries_volume_info',
-            'desc': 'Volume configuration info',
-            'labels': ['sys_id', 'sys_name', 'wwn', 'label', 'volume_ref', 'volume_name', 'id', 'volume_group_ref', 'raid_level', 'status', 'is_disk_pool', 'metadata']
+        "capacity_bytes": {
+            "name": "eseries_volume_capacity_bytes",
+            "desc": "Volume capacity in bytes",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "volume_ref",
+                "label",
+                "volume_name",
+                "volume_group_ref",
+            ],
         },
-        'capacity_bytes': {
-            'name': 'eseries_volume_capacity_bytes',
-            'desc': 'Volume capacity in bytes',
-            'labels': ['sys_id', 'sys_name', 'volume_ref', 'label', 'volume_name', 'volume_group_ref']
+        "total_size_bytes": {
+            "name": "eseries_volume_total_size_bytes",
+            "desc": "Volume total size in bytes",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "volume_ref",
+                "label",
+                "volume_name",
+                "volume_group_ref",
+            ],
         },
-        'total_size_bytes': {
-            'name': 'eseries_volume_total_size_bytes',
-            'desc': 'Volume total size in bytes',
-            'labels': ['sys_id', 'sys_name', 'volume_ref', 'label', 'volume_name', 'volume_group_ref']
-        }
     },
-    'config_storage_pools': {
-        'info': {
-            'name': 'eseries_storage_pool_info',
-            'desc': 'Storage pool configuration info',
-            'labels': ['sys_id', 'sys_name', 'volume_group_ref', 'id', 'label', 'pool_name', 'raid_level', 'state', 'drive_media_type']
+    "config_storage_pools": {
+        "info": {
+            "name": "eseries_storage_pool_info",
+            "desc": "Storage pool configuration info",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "volume_group_ref",
+                "id",
+                "label",
+                "pool_name",
+                "raid_level",
+                "state",
+                "drive_media_type",
+            ],
         },
-        'free_space_bytes': {
-            'name': 'eseries_storage_pool_free_space_bytes',
-            'desc': 'Storage pool free space in bytes',
-            'labels': ['sys_id', 'sys_name', 'volume_group_ref', 'id', 'label', 'pool_name']
+        "free_space_bytes": {
+            "name": "eseries_storage_pool_free_space_bytes",
+            "desc": "Storage pool free space in bytes",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "volume_group_ref",
+                "id",
+                "label",
+                "pool_name",
+            ],
         },
-        'used_space_bytes': {
-            'name': 'eseries_storage_pool_used_space_bytes',
-            'desc': 'Storage pool used space in bytes',
-            'labels': ['sys_id', 'sys_name', 'volume_group_ref', 'id', 'label', 'pool_name']
+        "used_space_bytes": {
+            "name": "eseries_storage_pool_used_space_bytes",
+            "desc": "Storage pool used space in bytes",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "volume_group_ref",
+                "id",
+                "label",
+                "pool_name",
+            ],
         },
-        'total_raided_space_bytes': {
-            'name': 'eseries_storage_pool_total_raided_space_bytes',
-            'desc': 'Storage pool total raided space in bytes',
-            'labels': ['sys_id', 'sys_name', 'volume_group_ref', 'id', 'label', 'pool_name']
-        }
-    },
-
-    'config_host_groups': {
-        'info': {
-            'name': 'eseries_host_group_info',
-            'desc': 'Host group configuration info',
-            'labels': ['sys_id', 'sys_name', 'id', 'cluster_ref', 'label', 'name']
-        }
-    },
-    'config_hosts': {
-        'info': {
-            'name': 'eseries_host_info',
-            'desc': 'Host configuration info',
-            'labels': ['sys_id', 'sys_name', 'id', 'host_ref', 'host_name', 'label', 'host_type_index', 'cluster_ref']
-        }
-    },
-    'config_drives': {
-        'info': {
-            'name': 'eseries_drive_info',
-            'desc': 'Drive configuration info',
-            'labels': ['sys_id', 'sys_name', 'drive_ref', 'serial_number', 'product_id', 'drive_media_type', 'tray_id', 'slot_number', 'is_hot_spare', 'status', 'volume_group_ref', 'available', 'offline', 'removed']
+        "total_raided_space_bytes": {
+            "name": "eseries_storage_pool_total_raided_space_bytes",
+            "desc": "Storage pool total raided space in bytes",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "volume_group_ref",
+                "id",
+                "label",
+                "pool_name",
+            ],
         },
-        'raw_capacity_bytes': {
-            'name': 'eseries_drive_raw_capacity_bytes',
-            'desc': 'Drive raw capacity in bytes',
-            'labels': ['sys_id', 'sys_name', 'drive_ref', 'serial_number', 'tray_id', 'slot_number', 'volume_group_ref']
+    },
+    "config_host_groups": {
+        "info": {
+            "name": "eseries_host_group_info",
+            "desc": "Host group configuration info",
+            "labels": ["sys_id", "sys_name", "id", "cluster_ref", "label", "name"],
+        }
+    },
+    "config_hosts": {
+        "info": {
+            "name": "eseries_host_info",
+            "desc": "Host configuration info",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "id",
+                "host_ref",
+                "host_name",
+                "label",
+                "host_type_index",
+                "cluster_ref",
+            ],
+        }
+    },
+    "config_drives": {
+        "info": {
+            "name": "eseries_drive_info",
+            "desc": "Drive configuration info",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "drive_ref",
+                "serial_number",
+                "product_id",
+                "drive_media_type",
+                "tray_id",
+                "slot_number",
+                "is_hot_spare",
+                "status",
+                "volume_group_ref",
+                "available",
+                "offline",
+                "removed",
+            ],
         },
-        'usable_capacity_bytes': {
-            'name': 'eseries_drive_usable_capacity_bytes',
-            'desc': 'Drive usable capacity in bytes',
-            'labels': ['sys_id', 'sys_name', 'drive_ref', 'serial_number', 'tray_id', 'slot_number', 'volume_group_ref']
+        "raw_capacity_bytes": {
+            "name": "eseries_drive_raw_capacity_bytes",
+            "desc": "Drive raw capacity in bytes",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "drive_ref",
+                "serial_number",
+                "tray_id",
+                "slot_number",
+                "volume_group_ref",
+            ],
+        },
+        "usable_capacity_bytes": {
+            "name": "eseries_drive_usable_capacity_bytes",
+            "desc": "Drive usable capacity in bytes",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "drive_ref",
+                "serial_number",
+                "tray_id",
+                "slot_number",
+                "volume_group_ref",
+            ],
+        },
+    },
+    "config_controllers": {
+        "info": {
+            "name": "eseries_controller_info",
+            "desc": "Controller configuration info",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "controller_id",
+                "controller_ref",
+                "physical_location_label",
+            ],
         }
     },
-    'config_controllers': {
-        'info': {
-            'name': 'eseries_controller_info',
-            'desc': 'Controller configuration info',
-            'labels': ['sys_id', 'sys_name', 'controller_id', 'controller_ref', 'physical_location_label']
+    "config_interfaces": {
+        "info": {
+            "name": "eseries_interface_info",
+            "desc": "Interface configuration info",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "interface_id",
+                "controller_id",
+                "interface_ref",
+                "protocol",
+            ],
         }
     },
-    'config_interfaces': {
-        'info': {
-            'name': 'eseries_interface_info',
-            'desc': 'Interface configuration info',
-            'labels': ['sys_id', 'sys_name', 'interface_id', 'controller_id', 'interface_ref', 'protocol']
+    "config_system": {
+        "info": {
+            "name": "eseries_system_info",
+            "desc": "System configuration info",
+            "labels": ["storage_system", "storage_system_name"]
+            + [x[1] for x in STORAGE_SYSTEM_INFO_KEYS],
         }
     },
-    'config_system': {
-        'info': {
-            'name': 'eseries_system_info',
-            'desc': 'System configuration info',
-            'labels': ['storage_system', 'storage_system_name'] + [x[1] for x in STORAGE_SYSTEM_INFO_KEYS]
+    "interface_alerts": {
+        "interface_alert": {
+            "name": "eseries_interface_alert",
+            "desc": "Interface alert status (1=down, 0=ok)",
+            "labels": [
+                "sys_id",
+                "sys_name",
+                "interface_ref",
+                "channel",
+                "interface_type",
+            ],
         }
     },
-    'interface_alerts': {
-        'interface_alert': {
-            'name': 'eseries_interface_alert',
-            'desc': 'Interface alert status (1=down, 0=ok)',
-            'labels': ['sys_id', 'sys_name', 'interface_ref', 'channel', 'interface_type']
-        }
-    }
 }
 
 SNAPSHOT_METRIC_DEFS = {
-    'config_consistency_groups': ('eseries_consistency_group', 'Consistency group info', CONSISTENCY_GROUPS_MAPPING, '/consistency-groups'),
-    'config_repositories': ('eseries_repository', 'Repository info', REPOSITORIES_CONCAT_MAPPING, '/repositories/concat'),
-    'config_snapshot_groups': ('eseries_snapshot_group', 'Snapshot group info', SNAPSHOT_GROUPS_MAPPING, '/snapshot-groups'),
-    'config_snapshot_images': ('eseries_snapshot_image', 'Snapshot image info', SNAPSHOT_IMAGES_MAPPING, '/snapshot-images'),
-    'config_snapshot_volumes': ('eseries_snapshot_volume', 'Snapshot volume info', SNAPSHOT_VOLUMES_MAPPING, '/snapshot-volumes'),
-    'config_snapshot_group_util': ('eseries_snapshot_group_utilization', 'Snapshot group utilization', SNAPSHOT_GROUP_REPOSITORY_UTILIZATION_MAPPING, '/snapshot-groups/repository-utilization'),
-    'config_snapshot_volume_util': ('eseries_snapshot_volume_utilization', 'Snapshot volume utilization', SNAPSHOT_VOLUMES_REPOSITORY_UTILIZATION_MAPPING, '/snapshot-volumes/repository-utilization'),
-    'config_consistency_group_members': ('eseries_consistency_group_member', 'CG member info', CONSISTENCY_GROUPS_MEMBER_VOLUMES_MAPPING, '/consistency-groups/member-volumes'),
-    'config_snapshot_schedules': ('eseries_snapshot_schedule', 'Snapshot schedule info', SNAPSHOT_SCHEDULES_MAPPING, '/snapshot-schedules'),
+    "config_consistency_groups": (
+        "eseries_consistency_group",
+        "Consistency group info",
+        CONSISTENCY_GROUPS_MAPPING,
+        "/consistency-groups",
+    ),
+    "config_repositories": (
+        "eseries_repository",
+        "Repository info",
+        REPOSITORIES_CONCAT_MAPPING,
+        "/repositories/concat",
+    ),
+    "config_snapshot_groups": (
+        "eseries_snapshot_group",
+        "Snapshot group info",
+        SNAPSHOT_GROUPS_MAPPING,
+        "/snapshot-groups",
+    ),
+    "config_snapshot_images": (
+        "eseries_snapshot_image",
+        "Snapshot image info",
+        SNAPSHOT_IMAGES_MAPPING,
+        "/snapshot-images",
+    ),
+    "config_snapshot_volumes": (
+        "eseries_snapshot_volume",
+        "Snapshot volume info",
+        SNAPSHOT_VOLUMES_MAPPING,
+        "/snapshot-volumes",
+    ),
+    "config_snapshot_group_util": (
+        "eseries_snapshot_group_utilization",
+        "Snapshot group utilization",
+        SNAPSHOT_GROUP_REPOSITORY_UTILIZATION_MAPPING,
+        "/snapshot-groups/repository-utilization",
+    ),
+    "config_snapshot_volume_util": (
+        "eseries_snapshot_volume_utilization",
+        "Snapshot volume utilization",
+        SNAPSHOT_VOLUMES_REPOSITORY_UTILIZATION_MAPPING,
+        "/snapshot-volumes/repository-utilization",
+    ),
+    "config_consistency_group_members": (
+        "eseries_consistency_group_member",
+        "CG member info",
+        CONSISTENCY_GROUPS_MEMBER_VOLUMES_MAPPING,
+        "/consistency-groups/member-volumes",
+    ),
+    "config_snapshot_schedules": (
+        "eseries_snapshot_schedule",
+        "Snapshot schedule info",
+        SNAPSHOT_SCHEDULES_MAPPING,
+        "/snapshot-schedules",
+    ),
 }
 
 
 # Auto-add config_system numeric gauges
 for _key, _nice_name, _conv in STORAGE_SYSTEM_GAUGE_KEYS:
-    PROMETHEUS_METRICS_CONFIG['config_system'][_nice_name] = {
-        'name': f"eseries_system_{_nice_name}",
-        'desc': f"System metric {_nice_name}",
-        'labels': ['storage_system', 'storage_system_name']
+    PROMETHEUS_METRICS_CONFIG["config_system"][_nice_name] = {
+        "name": f"eseries_system_{_nice_name}",
+        "desc": f"System metric {_nice_name}",
+        "labels": ["storage_system", "storage_system_name"],
     }
 
 DRIVE_STATS_MAPPING = [
     ("diskId", "disk_id", None),
-    ("volGroupId", "vol_group_id", None), # storage pool id
-    ("volGroupName", "storage_pool_name", None), # storage pool name
-    ("volGroupWWN", "storage_group_wwn", None), # storage pool wwn
+    ("volGroupId", "vol_group_id", None),  # storage pool id
+    ("volGroupName", "storage_pool_name", None),  # storage pool name
+    ("volGroupWWN", "storage_group_wwn", None),  # storage pool wwn
     ("trayId", "tray_id", None),
     ("slot", "slot_number", None),
     ("diskManufacture", "disk_manufacturer", None),
@@ -817,65 +1180,73 @@ CONFIG_DRIVES_MAPPING = [
     ("offline", "offline", None),
     ("removed", "removed", None),
     ("rawCapacity", "raw_capacity_bytes", _to_integer),
-    ("usableCapacity", "usable_capacity_bytes", _to_integer)
+    ("usableCapacity", "usable_capacity_bytes", _to_integer),
 ]
 
 
 CONFIG_STORAGE_POOLS_MAPPING = [
-  ('name', 'pool_name', str),
-  ('id', 'id', str),
-  ('label', 'label', str),
-  ('raidLevel', 'raid_level', str),
-  ('worldWideName', 'wwn', str),
-  ('volumeGroupRef', 'volume_group_ref', str),
-  ('trayLossProtection', 'has_tray_loss_protection', bool),
-  ('state', 'state', str),
-  ('spindleSpeedMatch', 'is_spindle_speed_match', bool),
-  ('spindleSpeed', 'spindle_speed', int),
-  ('isInaccessible', 'is_inaccessible', bool),
-  ('securityType', 'security_type', str),
-  ('drawerLossProtection', 'has_drawer_loss_protection', bool),
-  ('protectionInformationCapable', 'is_protection_information_capable', bool),
-  ('drivePhysicalType', 'drive_physical_type', str),
-  ('driveMediaType', 'drive_media_type', str),
-  ('driveBlockFormat', 'drive_block_format', str),
-  ('reservedSpaceAllocated', 'reserved_space_allocated_bytes', bool),
-  ('securityLevel', 'security_level', str),
-  ('dulbeEnabled', 'is_dulbe_enabled', bool),
-  ('blkSizeSupported', 'sector_size_bytes_supported', lambda x: ';'.join(str(i) for i in x) if x else None),
-  ('blkSizeRecommended', 'sector_size_recommended_bytes', int),
-  ('usedSpace', 'used_space_bytes', float),
-  ('totalRaidedSpace','total_raided_space_bytes' , float),
-  ('freeSpace', 'free_space_bytes', float),
+    ("name", "pool_name", str),
+    ("id", "id", str),
+    ("label", "label", str),
+    ("raidLevel", "raid_level", str),
+    ("worldWideName", "wwn", str),
+    ("volumeGroupRef", "volume_group_ref", str),
+    ("trayLossProtection", "has_tray_loss_protection", bool),
+    ("state", "state", str),
+    ("spindleSpeedMatch", "is_spindle_speed_match", bool),
+    ("spindleSpeed", "spindle_speed", int),
+    ("isInaccessible", "is_inaccessible", bool),
+    ("securityType", "security_type", str),
+    ("drawerLossProtection", "has_drawer_loss_protection", bool),
+    ("protectionInformationCapable", "is_protection_information_capable", bool),
+    ("drivePhysicalType", "drive_physical_type", str),
+    ("driveMediaType", "drive_media_type", str),
+    ("driveBlockFormat", "drive_block_format", str),
+    ("reservedSpaceAllocated", "reserved_space_allocated_bytes", bool),
+    ("securityLevel", "security_level", str),
+    ("dulbeEnabled", "is_dulbe_enabled", bool),
+    (
+        "blkSizeSupported",
+        "sector_size_bytes_supported",
+        lambda x: ";".join(str(i) for i in x) if x else None,
+    ),
+    ("blkSizeRecommended", "sector_size_recommended_bytes", int),
+    ("usedSpace", "used_space_bytes", float),
+    ("totalRaidedSpace", "total_raided_space_bytes", float),
+    ("freeSpace", "free_space_bytes", float),
 ]
 
 
 CONFIG_STORAGE_POOLS_MAPPING = [
-  ('name', 'pool_name', str),
-  ('id', 'id', str),
-  ('label', 'label', str),
-  ('raidLevel', 'raid_level', str),
-  ('worldWideName', 'wwn', str),
-  ('volumeGroupRef', 'volume_group_ref', str),
-  ('trayLossProtection', 'has_tray_loss_protection', bool),
-  ('state', 'state', str),
-  ('spindleSpeedMatch', 'is_spindle_speed_match', bool),
-  ('spindleSpeed', 'spindle_speed', int),
-  ('isInaccessible', 'is_inaccessible', bool),
-  ('securityType', 'security_type', str),
-  ('drawerLossProtection', 'has_drawer_loss_protection', bool),
-  ('protectionInformationCapable', 'is_protection_information_capable', bool),
-  ('drivePhysicalType', 'drive_physical_type', str),
-  ('driveMediaType', 'drive_media_type', str),
-  ('driveBlockFormat', 'drive_block_format', str),
-  ('reservedSpaceAllocated', 'reserved_space_allocated_bytes', bool),
-  ('securityLevel', 'security_level', str),
-  ('dulbeEnabled', 'is_dulbe_enabled', bool),
-  ('blkSizeSupported', 'sector_size_bytes_supported', lambda x: ';'.join(str(i) for i in x) if x else None),
-  ('blkSizeRecommended', 'sector_size_recommended_bytes', int),
-  ('usedSpace', 'used_space_bytes', float),
-  ('totalRaidedSpace','total_raided_space_bytes' , float),
-  ('freeSpace', 'free_space_bytes', float),
+    ("name", "pool_name", str),
+    ("id", "id", str),
+    ("label", "label", str),
+    ("raidLevel", "raid_level", str),
+    ("worldWideName", "wwn", str),
+    ("volumeGroupRef", "volume_group_ref", str),
+    ("trayLossProtection", "has_tray_loss_protection", bool),
+    ("state", "state", str),
+    ("spindleSpeedMatch", "is_spindle_speed_match", bool),
+    ("spindleSpeed", "spindle_speed", int),
+    ("isInaccessible", "is_inaccessible", bool),
+    ("securityType", "security_type", str),
+    ("drawerLossProtection", "has_drawer_loss_protection", bool),
+    ("protectionInformationCapable", "is_protection_information_capable", bool),
+    ("drivePhysicalType", "drive_physical_type", str),
+    ("driveMediaType", "drive_media_type", str),
+    ("driveBlockFormat", "drive_block_format", str),
+    ("reservedSpaceAllocated", "reserved_space_allocated_bytes", bool),
+    ("securityLevel", "security_level", str),
+    ("dulbeEnabled", "is_dulbe_enabled", bool),
+    (
+        "blkSizeSupported",
+        "sector_size_bytes_supported",
+        lambda x: ";".join(str(i) for i in x) if x else None,
+    ),
+    ("blkSizeRecommended", "sector_size_recommended_bytes", int),
+    ("usedSpace", "used_space_bytes", float),
+    ("totalRaidedSpace", "total_raided_space_bytes", float),
+    ("freeSpace", "free_space_bytes", float),
 ]
 
 DRIVE_MAPPING = [
@@ -915,14 +1286,21 @@ VOLUME_LIVE_MAPPING = [
     ("averageWriteOpSize", "average_write_op_size", float),
     ("mapped_host_names", "mapped_host_names", str),
     ("mapped_host_count", "mapped_host_count", float),
-    
     # Direct explicit API keys (from live-statistics)
     ("cacheBlksInUse", "cache_blocks_in_use", float),
     ("cacheWriteWaitHitBytes", "cache_write_wait_hit_bytes", float),
     ("cacheWriteWaitHitIops", "cache_write_wait_hit_iops", float),
-    ("errRedundancyChkIndeterminateReads", "error_redundancy_check_indeterminate_reads", float),
+    (
+        "errRedundancyChkIndeterminateReads",
+        "error_redundancy_check_indeterminate_reads",
+        float,
+    ),
     ("errRedundancyChkRecoveredReads", "error_redundancy_check_recovered_reads", float),
-    ("errRedundancyChkUnrecoveredReads", "error_redundancy_check_unrecovered_reads", float),
+    (
+        "errRedundancyChkUnrecoveredReads",
+        "error_redundancy_check_unrecovered_reads",
+        float,
+    ),
     ("flashCacheReadHitBytes", "flash_cache_read_hit_bytes", float),
     ("flashCacheReadHitOps", "flash_cache_read_hit_ops", float),
     ("flashCacheReadHitTimeMax", "flash_cache_read_hit_time_max", float),
@@ -970,5 +1348,5 @@ PSU_MAPPING = [
 CONFIG_WORKLOADS_MAPPING = [
     ("name", "workload_name_field", str),
     ("workloadAttributes_profileId", "workload_attributes_profile_id", str),
-    ("workloadAttributes_isUserDefined", "workload_attributes_is_user_defined", bool)
+    ("workloadAttributes_isUserDefined", "workload_attributes_is_user_defined", bool),
 ]

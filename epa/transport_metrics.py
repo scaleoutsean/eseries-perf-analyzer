@@ -53,8 +53,12 @@ class TransportMetrics:
         for definition in self.metric_definitions.values():
             for path, suffix, kind, extra_labels in definition["fields"]:
                 name = f"{definition['prefix']}_{suffix}"
-                labels = definition.get("labels", ["sys_id", "sys_name", "controller_id", "interface_id"]) + sorted(extra_labels)
-                family_type = CounterMetricFamily if kind == "counter" else GaugeMetricFamily
+                labels = definition.get(
+                    "labels", ["sys_id", "sys_name", "controller_id", "interface_id"]
+                ) + sorted(extra_labels)
+                family_type = (
+                    CounterMetricFamily if kind == "counter" else GaugeMetricFamily
+                )
                 description = f"{definition['prefix']} {suffix.removesuffix('_total').replace('_', ' ')}"
                 families.setdefault(name, family_type(name, description, labels=labels))
         return families
@@ -80,7 +84,8 @@ class TransportMetrics:
     def update(self, session, system_info, system_root, firmware_root, include=None):
         system_id = system_info.get("wwn") or system_info.get("id")
         selected = {
-            measurement for measurement in self.metric_definitions
+            measurement
+            for measurement in self.metric_definitions
             if not include or measurement in include
         }
         if not selected or not self.eligible(session, system_info, firmware_root):
@@ -96,23 +101,40 @@ class TransportMetrics:
             if now < self._retry_after.get(key, 0):
                 continue
             try:
-                payload = self._fetch(session, f"{system_root}/{system_id}{definition['endpoint']}", definition)
+                payload = self._fetch(
+                    session,
+                    f"{system_root}/{system_id}{definition['endpoint']}",
+                    definition,
+                )
                 snapshot = self._parse(payload, system_info, definition)
                 if not snapshot:
                     self._retry_after[key] = now + self.discovery_interval
-                    LOG.info("No usable %s statistics for %s; backing off", measurement, system_id)
+                    LOG.info(
+                        "No usable %s statistics for %s; backing off",
+                        measurement,
+                        system_id,
+                    )
                 else:
                     self._retry_after.pop(key, None)
             except requests.exceptions.HTTPError as exc:
                 status = exc.response.status_code if exc.response is not None else None
                 unsupported = status in (404, 405, 501)
-                self._retry_after[key] = now + (self.discovery_interval if unsupported else self.retry_interval)
-                LOG.warning("%s statistics %s for %s (HTTP %s)", measurement,
-                            "unsupported" if unsupported else "unavailable", system_id, status)
+                self._retry_after[key] = now + (
+                    self.discovery_interval if unsupported else self.retry_interval
+                )
+                LOG.warning(
+                    "%s statistics %s for %s (HTTP %s)",
+                    measurement,
+                    "unsupported" if unsupported else "unavailable",
+                    system_id,
+                    status,
+                )
                 snapshot = ()
             except (requests.exceptions.RequestException, ValueError) as exc:
                 self._retry_after[key] = now + self.retry_interval
-                LOG.warning("%s statistics unavailable for %s: %s", measurement, system_id, exc)
+                LOG.warning(
+                    "%s statistics unavailable for %s: %s", measurement, system_id, exc
+                )
                 snapshot = ()
             with self._lock:
                 self._snapshots[key] = snapshot
@@ -126,7 +148,9 @@ class TransportMetrics:
             raise ValueError("Expected a controller statistics list")
         samples = {}
         for controller in payload:
-            if not isinstance(controller, dict) or not isinstance(controller.get("interfaceStatistics"), list):
+            if not isinstance(controller, dict) or not isinstance(
+                controller.get("interfaceStatistics"), list
+            ):
                 raise ValueError("Expected per-controller interfaceStatistics lists")
             controller_id = controller.get("controllerId")
             if not isinstance(controller_id, str) or not controller_id:
@@ -144,11 +168,20 @@ class TransportMetrics:
                 for path, suffix, kind, extra_labels in definition["fields"]:
                     value = interface.get("raw")
                     qualifiers = interface.get("qualifiers")
-                    qualifier = qualifiers.get("raw") if isinstance(qualifiers, dict) else None
+                    qualifier = (
+                        qualifiers.get("raw") if isinstance(qualifiers, dict) else None
+                    )
                     for part in path:
                         value = value.get(part) if isinstance(value, dict) else None
-                        qualifier = qualifier.get(part) if isinstance(qualifier, dict) else qualifier
-                    if isinstance(qualifier, str) and qualifier.strip().lower() == "unknown":
+                        qualifier = (
+                            qualifier.get(part)
+                            if isinstance(qualifier, dict)
+                            else qualifier
+                        )
+                    if (
+                        isinstance(qualifier, str)
+                        and qualifier.strip().lower() == "unknown"
+                    ):
                         continue
                     if isinstance(value, bool) or not isinstance(value, (str, int)):
                         continue
@@ -162,7 +195,8 @@ class TransportMetrics:
                     labels = (
                         str(system_info.get("wwn") or system_info.get("id")),
                         str(system_info.get("name") or "unknown"),
-                        controller_id, interface_id,
+                        controller_id,
+                        interface_id,
                     ) + tuple(extra_labels[key] for key in sorted(extra_labels))
                     samples[name, labels] = value
         return tuple((name, labels, value) for (name, labels), value in samples.items())
@@ -172,10 +206,18 @@ class TransportMetrics:
         if not system_id:
             return False
         model = str(system_info.get("model") or "").strip().upper()
-        fingerprint = (model, system_info.get("fwVersion"), system_info.get("appVersion"))
+        fingerprint = (
+            model,
+            system_info.get("fwVersion"),
+            system_info.get("appVersion"),
+        )
         now = self.clock()
         cached = self._capabilities.get(system_id)
-        if cached and cached["fingerprint"] == fingerprint and now < cached["next_check"]:
+        if (
+            cached
+            and cached["fingerprint"] == fingerprint
+            and now < cached["next_check"]
+        ):
             return cached["eligible"]
 
         supported = False
@@ -184,7 +226,9 @@ class TransportMetrics:
         reason = f"model {model or 'unknown'} is not enabled for these metrics"
         if model in SUPPORTED_MODELS:
             try:
-                version = release_version(get_json(session, f"{firmware_root}/1/versions"))
+                version = release_version(
+                    get_json(session, f"{firmware_root}/1/versions")
+                )
                 supported = version is not None and version >= (12, 1)
                 reason = f"SANtricity release {version or 'unknown'} on {model}"
                 if version is None:
@@ -192,10 +236,15 @@ class TransportMetrics:
             except (requests.exceptions.RequestException, ValueError) as exc:
                 reason = f"release discovery unavailable: {exc}"
                 interval = self.retry_interval
-                LOG.warning("%s discovery failed for %s: %s", self.log_name, system_id, exc)
+                LOG.warning(
+                    "%s discovery failed for %s: %s", self.log_name, system_id, exc
+                )
 
-        if cached and (cached["fingerprint"] != fingerprint or cached["eligible"] != supported
-                   or cached["version"] != version):
+        if cached and (
+            cached["fingerprint"] != fingerprint
+            or cached["eligible"] != supported
+            or cached["version"] != version
+        ):
             self.clear(system_id)
             for key in list(self._retry_after):
                 if key[0] == system_id:
@@ -206,6 +255,11 @@ class TransportMetrics:
             "eligible": supported,
             "version": version,
         }
-        LOG.info("%s for %s: %s (%s)", self.log_name, system_id,
-                 "eligible" if supported else "skipped", reason)
+        LOG.info(
+            "%s for %s: %s (%s)",
+            self.log_name,
+            system_id,
+            "eligible" if supported else "skipped",
+            reason,
+        )
         return supported

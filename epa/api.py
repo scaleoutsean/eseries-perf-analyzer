@@ -17,13 +17,17 @@ def get_json(session, url, **kwargs):
 def get_drive_statistics(session, system_url, statistics_fetch_time=300):
     """Read every analyzed page, retaining the newest row per drive."""
     return get_analyzed_statistics(
-        session, f"{system_url}/analyzed/drive-statistics", ("diskId",),
+        session,
+        f"{system_url}/analyzed/drive-statistics",
+        ("diskId",),
         statistics_fetch_time=statistics_fetch_time,
         legacy_url=f"{system_url}/analysed-drive-statistics",
     )
 
 
-def get_analyzed_statistics(session, url, identity_keys, statistics_fetch_time=300, legacy_url=None):
+def get_analyzed_statistics(
+    session, url, identity_keys, statistics_fetch_time=300, legacy_url=None
+):
     """Read newest-first history once per object, across all single-use pages."""
     params = {"statisticsFetchTime": statistics_fetch_time}
     newest = {}
@@ -37,20 +41,32 @@ def get_analyzed_statistics(session, url, identity_keys, statistics_fetch_time=3
                 raise
             payload = get_json(session, legacy_url)
             if not isinstance(payload, list) or any(
-                not isinstance(row, dict) or any(
-                    not isinstance(row.get(key), str) or not row[key] for key in identity_keys
-                ) for row in payload
+                not isinstance(row, dict)
+                or any(
+                    not isinstance(row.get(key), str) or not row[key]
+                    for key in identity_keys
+                )
+                for row in payload
             ):
-                raise ValueError("Expected legacy statistics rows with object identities")
+                raise ValueError(
+                    "Expected legacy statistics rows with object identities"
+                )
             return payload
 
-        if not isinstance(payload, dict) or not isinstance(payload.get("statistics"), list):
-            raise ValueError("Expected paged analyzed statistics with a statistics list")
+        if not isinstance(payload, dict) or not isinstance(
+            payload.get("statistics"), list
+        ):
+            raise ValueError(
+                "Expected paged analyzed statistics with a statistics list"
+            )
         for row in payload["statistics"]:
             if not isinstance(row, dict) or any(
-                not isinstance(row.get(key), str) or not row[key] for key in identity_keys
+                not isinstance(row.get(key), str) or not row[key]
+                for key in identity_keys
             ):
-                raise ValueError("Expected analyzed statistics rows with object identities")
+                raise ValueError(
+                    "Expected analyzed statistics rows with object identities"
+                )
             newest.setdefault(tuple(row[key] for key in identity_keys), row)
         if "tokenId" not in payload:
             raise ValueError("Missing analyzed statistics pagination token")
