@@ -13,7 +13,6 @@ write_bw_log=/fio_logs/
 write_iops_log=/fio_logs/
 write_lat_log=/fio_logs/
 log_avg_msec=1000
-progress
 
 [write]
 name=write

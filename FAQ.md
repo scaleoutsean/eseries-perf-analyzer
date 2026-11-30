@@ -13,12 +13,13 @@
     - [IOPS seem off](#iops-seem-off)
     - [What replaces MEL events in EPA 4?](#what-replaces-mel-events-in-epa-4)
     - [How to scrape Prometheus metrics externally?](#how-to-scrape-prometheus-metrics-externally)
+    - [I'm not seeing one particular dashboard in Grafana](#im-not-seeing-one-particular-dashboard-in-grafana)
   - [EPA 3](#epa-3)
     - [Is EPA 3 still maintained?](#is-epa-3-still-maintained)
     - [Why do I need to fill in so many details in Collector's YAML file?](#why-do-i-need-to-fill-in-so-many-details-in-collectors-yaml-file)
     - [It's not convenient for me to have multiple storage admins edit the same `./epa/docker-compose.yml`](#its-not-convenient-for-me-to-have-multiple-storage-admins-edit-the-same-epadocker-composeyml)
     - [How can I customize Grafana's options?](#how-can-i-customize-grafanas-options)
-    - [Can I use this Collector without EPA stack?](#can-i-use-this-collector-without-epa-stack)
+    - [Can I use this Collector without the rest of EPA stack?](#can-i-use-this-collector-without-the-rest-of-epa-stack)
     - [How can I protect EPA's InfluxDB from unauthorized access?](#how-can-i-protect-epas-influxdb-from-unauthorized-access)
     - [Where's my InfluxDB data?](#wheres-my-influxdb-data)
     - [Where's my Grafana data? I see nothing when I look at the dashboards!](#wheres-my-grafana-data-i-see-nothing-when-i-look-at-the-dashboards)
@@ -34,7 +35,7 @@
     - [If InfluxDB is re-installed or migrated, how do I restore InfluxDB and Grafana configuration?](#if-influxdb-is-re-installed-or-migrated-how-do-i-restore-influxdb-and-grafana-configuration)
     - [What happens if the controller (specified by `--api` IPv4 address or `API=` in `docker-compose.yml`) fails?](#what-happens-if-the-controller-specified-by---api-ipv4-address-or-api-in-docker-composeyml-fails)
     - [Can the E-Series' WWN change?](#can-the-e-series-wwn-change)
-    - [How to backup and restore EPA or InfluxDB?](#how-to-backup-and-restore-epa-or-influxdb)
+    - [How to backup and restore EPA 3 or InfluxDB?](#how-to-backup-and-restore-epa-3-or-influxdb)
     - [What's the difference between Ops and IOPs?](#whats-the-difference-between-ops-and-iops)
     - [How do temperature alarms work?](#how-do-temperature-alarms-work)
     - [InfluxDB capacity and performance requirements](#influxdb-capacity-and-performance-requirements)
@@ -48,7 +49,7 @@ EPA 4 removes database from the picture and retains only Prometheus metrics (whi
 
 ### What's recommended - EPA 4 or EPA 3?
 
-EPA 4 is recommended - it certainly takes less time to install and figure out.
+Definitively EPA 4.
 
 ### Where can I see list of supported metrics?
 
@@ -277,6 +278,13 @@ Not all "IO per second" happen in 4 kiB requests. EPA 3 used API endpoints with 
 
 ### What replaces MEL events in EPA 4?
 
+Two things:
+
+- "Lite" events in Prometheus
+- Optional Victoria Logs
+
+The first:
+
 `eseries_active_failures_total` - number of active failures, with by-type tags in `failure_type`. Example:
 
 `eseries_active_failures_total{failure_type="none",object_ref="",object_type="none",sys_id="7F0000011E1E1E1E1E1E1E1E1E1E1E1E",sys_name="EF80"} 0.0`
@@ -292,9 +300,17 @@ Documentation links:
 
 If you need more features related to logging, consider adding [Victoria Logs](https://scaleoutsean.github.io/2026/04/26/santricity-syslog-forward-victoria-metrics-logs.html) to Docker Compose and forwarding SANtricity logs to it.
 
+The second (Victoria Logs): refer to [this how-to](https://scaleoutsean.github.io/2026/11/25/epa-optional-victoria-logs.html) on how to enable the optional Victoria Logs container.
+
 ### How to scrape Prometheus metrics externally?
 
-`curl -ks https://EPA_HOST:9080/collector/metrics`. Traefik proxies over HTTPS and adds `/collector/` in front of the usual `/metrics` path. Create `collector[2...N]` for additional instances if you have them.
+`curl -ks https://EPA_HOST:9080/collector/metrics`. Traefik proxies over HTTPS and adds container - `/collector/` - in front of the usual `/metrics` path. Create `collector[2...N]` for additional instances if you have them.
+
+### I'm not seeing one particular dashboard in Grafana
+
+If you see Prometheus exporter and no errors in VM, it could be stale cache Grafana.
+
+Try VM directly (VM by default isn't exposed over network unless you modify Compose) or try several queries in Grafana Explore. Example for "myarray": `count by (vol_name) (eseries_volume_iops_total{sys_name="myarray"})`.
 
 ## EPA 3
 
@@ -320,11 +336,11 @@ They just need to be able to reach the same InfluxDB (and even that is only if y
 
 EPA doesn't change Grafana in any way, so follow the official Grafana documentation.
 
-### Can I use this Collector without EPA stack?
+### Can I use this Collector without the rest of EPA stack?
 
 Yes. That's another reason why I made collector.py a stand-alone script without dependencies on the WSP. Just run `docker compose up -d collector`.
 
-Reference dashboards are in `./epa/grafana-init/dashboards/` (remember to use a version 3 branch, not current `master`). They may need to be modified for your version of Grafana (most recent versions should work fine with Grafana 12.4).
+Reference dashboards are in `./epa/grafana-init/dashboards/` (for version 3, remember to use a version 3 branch, not current `master`). They may need to be modified for your version of Grafana (most recent versions should work fine with Grafana 12.4).
 
 ### How can I protect EPA's InfluxDB from unauthorized access?
 
@@ -484,7 +500,7 @@ Normally it can't, but it's theoretically [possible](https://kb.netapp.com/Advic
 
 WWN is required because E-Series array names change more frequently and can even be duplicate, so WWN provides the measurements with consistency.
 
-### How to backup and restore EPA or InfluxDB?
+### How to backup and restore EPA 3 or InfluxDB?
 
 - Mount a backup volume to the `utils` container (i.e. start that container with a volume)
 - Use `influxdb` native backup command in `utils` container to dump DB to that volume

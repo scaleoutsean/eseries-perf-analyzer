@@ -14,7 +14,7 @@ services:
         max-file: "5"
         max-size: 10m
     environment: 
-      - USERNAME=admin
+      - USERNAME=admin     # use the read-only monitor account, not admin!
       - PASSWORD=infiniti  # non-production pass, thank you very much
       - API=192.168.1.194
       - API_PORT=8447

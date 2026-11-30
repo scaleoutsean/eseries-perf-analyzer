@@ -210,8 +210,9 @@ Open the browser and navigate to http://HOSTNAME:9080/metrics (or http://127.0.0
 
 ## Change log
 
-- 4.2.0 (TBD)
-  
+- 4.2.0 (Dec 1, 2026)
+  - Changed: small fixes in dashboards and EPA collector/mappings
+  - New: optional Victoria Logs (start with "logs" profile) for syslog and alert forwarding
 - 4.1.0 (Oct 26, 2026)
   - New: add hand-picked (not all available) RDMA, NVMe, kernel metrics for SANtricity 12.1+ *and* EF50/EF80 (not collected for other arrays or any v12.0): nvmeof/statistics, rdma/statistics, nvme-tcp/kernel-statistics. Grafana dashboards do not show any of these new metrics.
   - New: basic Podman support added for latest RPM-based distributions (RHEL 10-like). Traefik container may require additional changes, but the key container (EPA Collector) should work fine.
