@@ -15,166 +15,49 @@ import argparse
 import concurrent.futures
 import json
 import logging
+import math
 import os
 import random
 import re
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from itertools import count
 from pathlib import Path
-from threading import Thread, Lock
-from http.server import ThreadingHTTPServer, BaseHTTPRequestHandler
+from threading import Lock
 from urllib.parse import urlparse
 
 import requests
-
-from api import get_drive_statistics, get_json
+from api import (
+    DEFAULT_API_TIMEOUT,
+    decode_json,
+    get_drive_statistics,
+    get_json,
+    release_version,
+)
+from exporter import PROMETHEUS_AVAILABLE, PrometheusExporter
 from mappings import (
     CONFIG_DRIVES_MAPPING,
     CONFIG_STORAGE_POOLS_MAPPING,
     CONFIG_VOLUMES_MAPPING,
     CONFIG_WORKLOADS_MAPPING,
     DRIVE_MAPPING,
-    VOLUME_LIVE_MAPPING,
-    GLOBAL_ID_CACHE,
-    HOSTS_MAPPING,
+    FLASHCACHE_REALTIME_COUNTERS,
     HOST_GROUPS_MAPPING,
+    HOSTS_MAPPING,
     PROMETHEUS_METRICS_CONFIG,
     SNAPSHOT_METRIC_DEFS,
     STORAGE_SYSTEM_GAUGE_KEYS,
     STORAGE_SYSTEM_INFO_KEYS,
+    VOLUME_LIVE_MAPPING,
     apply_mapping,
-    extract_field_keys,
     extract_tag_keys,
     flatten_dict_one_level,
 )
 
-# Monkey-patch requests.models.Response.json to handle 424 and other errors gracefully
-_old_json = requests.models.Response.json
-
-
-def _safe_json(self, **kwargs):
-    res = _old_json(self, **kwargs)
-    if not self.ok:
-        logging.getLogger("collector").warning(
-            f"API Error {self.status_code} for {self.url}"
-        )
-        return []
-
-    if isinstance(res, list):
-        items = res
-    elif isinstance(res, dict) and "statistics" not in res:
-        items = [res]
-    else:
-        items = []
-
-    for item in items:
-        if isinstance(item, dict):
-            obj_id = (
-                item.get("id")
-                or item.get("volumeRef")
-                or item.get("pitRef")
-                or item.get("consistencyGroupRef")
-                or item.get("concatVolRef")
-            )
-            name = (
-                item.get("name")
-                or item.get("label")
-                or item.get("volumeName")
-                or item.get("groupName")
-                or item.get("consistencyGroupName")
-                or item.get("hostName")
-            )
-
-            if (
-                not name
-                and "concatVolRef" in item
-                and "memberRefs" in item
-                and isinstance(item["memberRefs"], list)
-                and len(item["memberRefs"]) > 0
-            ):
-                member_names = [
-                    GLOBAL_ID_CACHE.get(m)
-                    for m in item["memberRefs"]
-                    if GLOBAL_ID_CACHE.get(m)
-                ]
-                if member_names:
-                    name = ",".join(member_names)
-
-            if obj_id and name and isinstance(obj_id, str) and isinstance(name, str):
-                GLOBAL_ID_CACHE[obj_id] = name
-
-    return res
-
-
-requests.models.Response.json = _safe_json
-
-
-# Prometheus client imports (optional - will gracefully handle if not available)
-try:
-    from prometheus_client import (
-        CollectorRegistry,
-        Gauge,
-        Summary,
-        Counter,
-        generate_latest,
-        CONTENT_TYPE_LATEST,
-    )
-
-    PROMETHEUS_AVAILABLE = True
-except ImportError:
-    PROMETHEUS_AVAILABLE = False
-
-if not PROMETHEUS_AVAILABLE:
-
-    class DummyMetric:
-        def labels(self, *args, **kwargs):
-            return self
-
-        def time(self):
-            return self
-
-        def inc(self, *args, **kwargs):
-            pass
-
-        def set(self, *args, **kwargs):
-            pass
-
-        def __enter__(self):
-            return self
-
-        def __exit__(self, exc_type, exc_val, exc_tb):
-            False
-
-    EPA_SCRAPE_TIME = DummyMetric()
-    EPA_ERROR_COUNT = DummyMetric()
-    EPA_METRIC_COUNT = DummyMetric()
-
-
-def metrics_timer(endpoint_name):
-    def decorator(func):
-        def wrapper(*args, **kwargs):
-            sys_info = args[0] if args else {}
-            sys_name = (
-                sys_info.get("name", "unknown")
-                if isinstance(sys_info, dict)
-                else "unknown"
-            )
-            try:
-                with EPA_SCRAPE_TIME.labels(
-                    endpoint=endpoint_name, system=sys_name
-                ).time():
-                    return func(*args, **kwargs)
-            except Exception:
-                EPA_ERROR_COUNT.labels(
-                    error_type="execution", endpoint=endpoint_name, system=sys_name
-                ).inc()
-                raise
-
-        return wrapper
-
-    return decorator
+exporter = PrometheusExporter()
+transport_metrics = None
+host_performance_metrics = None
 
 
 DEFAULT_USERNAME = "monitor"
@@ -189,7 +72,7 @@ DEFAULT_SYSTEM_PORT = "8443"
 # Live stats cumulative time counters are treated as microseconds and normalized to ms.
 LIVE_TIME_COUNTER_TO_MS = 1.0 / 1000.0
 
-__version__ = "4.2.1"
+__version__ = "4.2.2"
 
 #######################
 # LIST OF METRICS #####
@@ -199,25 +82,6 @@ __version__ = "4.2.1"
 # Keep API paths exactly as implemented. Up to 12.1 some SANtricity endpoints use analysed, others analyzed.
 # Since 12.1 all endpoints use available as "analyzed". "Analysed" are dimmed in Swagger for 12.1 - i.e. available, but deprecated.
 
-
-FLASHCACHE_REALTIME_COUNTERS = [
-    "reads",
-    "readBlocks",
-    "writes",
-    "writeBlocks",
-    "fullCacheHits",
-    "fullCacheHitBlocks",
-    "partialCacheHits",
-    "partialCacheHitBlocks",
-    "completeCacheMiss",
-    "completeCacheMissBlocks",
-    "populateOnReads",
-    "populateOnReadBlocks",
-    "populateOnWrites",
-    "populateOnWriteBlocks",
-    "invalidates",
-    "recycles",
-]
 
 FLASHCACHE_REALTIME_GAUGES = [
     "availableBytes",
@@ -281,15 +145,8 @@ _INTERFACE_STATS_CACHE = {}
 _FLASHCACHE_METADATA_CACHE = {}
 # Cache for Flash Cache real-time statistics (sys_id -> counter dict)
 _FLASHCACHE_STATS_CACHE = {}
-# Tracks disk gauge children so changing group labels does not leave stale series.
-_DISK_SERIES = {}
-_DISK_SERIES_LOCK = Lock()
-# Tracks exported failure labels so resolved failures can be removed per system.
-_FAILURE_SERIES = {}
-_FAILURE_SERIES_LOCK = Lock()
-
-# Global iteration counter for config collection timing
-_CONFIG_COLLECTION_ITERATION_COUNTER = 0
+_CONFIG_COLLECTION_DUE = True
+_UNFETCHED = object()
 
 # Global controller index for consistent selection within a collection session
 _CURRENT_CONTROLLER_INDEX = None
@@ -311,7 +168,7 @@ def initialize_capture(target_dir):
     if target_dir:
         capture_path = Path(target_dir).expanduser()
     else:
-        timestamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+        timestamp = datetime.now(UTC).strftime("%Y%m%dT%H%M%SZ")
         capture_path = Path.cwd() / "captures" / timestamp
 
     capture_path.mkdir(parents=True, exist_ok=True)
@@ -353,7 +210,7 @@ def _record_capture(
         return
 
     capture_entry = {
-        "timestamp": datetime.now(timezone.utc).isoformat(),
+        "timestamp": datetime.now(UTC).isoformat(),
         "method": method.upper(),
         "url": url,
         "duration_seconds": duration,
@@ -398,6 +255,7 @@ class CaptureSession(requests.Session):
 
     def request(self, method, url, **kwargs):  # pylint: disable=arguments-renamed
         kwargs.setdefault("verify", self.verify)
+        kwargs.setdefault("timeout", DEFAULT_API_TIMEOUT)
         start_time = time.time()
         try:
             response = super().request(method, url, **kwargs)
@@ -459,7 +317,7 @@ def populate_mappable_objects_cache(system_info):
 
         # Get comprehensive mapping data from mappable-objects API
         url = f"{get_controller('sys')}/{sys_id}/mappable-objects"
-        mappable_objects_response = session.get(url).json()
+        mappable_objects_response = get_json(session, url)
         LOG.debug(
             "Retrieved %d mappable objects for mega-cache",
             len(mappable_objects_response),
@@ -514,11 +372,11 @@ def populate_hosts_cache(system_info):
         session = get_session()
 
         # Get host and host-group configurations
-        hosts_response = session.get(f"{get_controller('sys')}/{sys_id}/hosts").json()
+        hosts_response = get_json(session, f"{get_controller('sys')}/{sys_id}/hosts")
         try:
-            host_groups_response = session.get(
-                f"{get_controller('sys')}/{sys_id}/host-groups"
-            ).json()
+            host_groups_response = get_json(
+                session, f"{get_controller('sys')}/{sys_id}/host-groups"
+            )
         except Exception as e:
             LOG.warning(f"Could not retrieve host-groups for cache: {e}")
             host_groups_response = []
@@ -561,7 +419,7 @@ def populate_hosts_cache(system_info):
         set_current_controller_index(None)
 
 
-@metrics_timer("config_drives")
+@exporter.timed("config_drives")
 def collect_config_drives(system_info):
     """
     Collects drive configuration information for Prometheus
@@ -584,7 +442,7 @@ def collect_config_drives(system_info):
 
         # Get drive configuration data from the API
         drive_url = f"{get_controller('sys')}/{sys_id}/drives"
-        drives_response = session.get(drive_url).json()
+        drives_response = _object_rows(get_json(session, drive_url), "drives")
 
         LOG.debug(
             "Retrieved %d drive configurations",
@@ -618,14 +476,11 @@ def collect_config_drives(system_info):
                 for k in PROMETHEUS_METRICS_CONFIG["config_drives"]["info"]["labels"]
                 if k in extracted_labels
             }
-            prometheus_metrics["config_drives"]["info"].labels(**info_labels).set(1.0)
+            exporter.metrics["config_drives"]["info"].labels(**info_labels).set(1.0)
 
             # The rest of the keys left in prom_metrics are the float-like config values
             for metric_key, val in prom_metrics.items():
-                if (
-                    metric_key in prometheus_metrics["config_drives"]
-                    and val is not None
-                ):
+                if metric_key in exporter.metrics["config_drives"] and val is not None:
                     metric_labels = {
                         k: extracted_labels[k]
                         for k in PROMETHEUS_METRICS_CONFIG["config_drives"][metric_key][
@@ -633,14 +488,14 @@ def collect_config_drives(system_info):
                         ]
                         if k in extracted_labels
                     }
-                    prometheus_metrics["config_drives"][metric_key].labels(
+                    exporter.metrics["config_drives"][metric_key].labels(
                         **metric_labels
                     ).set(float(val))
 
-    except RuntimeError:
-        LOG.error(
-            f"Error when attempting to post drive configuration for {system_info['name']}/{system_info['wwn']}"
-        )
+    except (requests.RequestException, ValueError, TypeError, OverflowError) as exc:
+        LOG.warning("Could not collect drive configuration for %s: %s", sys_name, exc)
+    finally:
+        set_current_controller_index(None)
 
 
 #######################
@@ -981,510 +836,12 @@ if CONFIG_COLLECTION_INTERVAL_MINUTES < collector_interval_minutes:
 
 
 #######################
-# PROMETHEUS SETUP ####
-#######################
-
-# Global Prometheus registry and metrics
-prometheus_registry = None
-prometheus_metrics = {}
-prometheus_server = None
-transport_metrics = None
-host_performance_metrics = None
-
-
-def setup_prometheus():
-    """
-    Initialize Prometheus metrics and HTTP server if Prometheus output is enabled.
-    """
-
-    if not PROMETHEUS_AVAILABLE:
-        LOG.error(
-            "Prometheus client library not available. Install with: pip install prometheus-client"
-        )
-        sys.exit(1)
-
-    LOG.info(f"Setting up Prometheus metrics server on port {CMD.prometheus_port}")
-
-    global prometheus_registry
-    # Create custom registry to avoid conflicts with default registry
-    prometheus_registry = CollectorRegistry()
-
-    global EPA_SCRAPE_TIME, EPA_ERROR_COUNT, EPA_METRIC_COUNT
-    EPA_SCRAPE_TIME = Summary(
-        "epa_scrape_duration_seconds",
-        "Time spent scraping SANtricity",
-        ["endpoint", "system"],
-        registry=prometheus_registry,
-    )
-    EPA_ERROR_COUNT = Counter(
-        "epa_scrape_errors_total",
-        "Number of failures during collection",
-        ["error_type", "endpoint", "system"],
-        registry=prometheus_registry,
-    )
-    EPA_METRIC_COUNT = Gauge(
-        "epa_metrics_generated_total",
-        "Number of metrics successfully generated",
-        ["endpoint", "system"],
-        registry=prometheus_registry,
-    )
-
-    # Import metrics configurations from mappings
-
-    # Initialize default static metrics
-    for measurement, metrics in PROMETHEUS_METRICS_CONFIG.items():
-        prometheus_metrics[measurement] = {}
-        for metric_key, config in metrics.items():
-            prometheus_metrics[measurement][metric_key] = Gauge(
-                config["name"],
-                config["desc"],
-                config["labels"],
-                registry=prometheus_registry,
-            )
-
-    # Dynamically register snapshot config metrics
-    for measurement, metric_def in SNAPSHOT_METRIC_DEFS.items():
-        base_name, desc, mapping, _ = metric_def
-        tags = ["sys_id", "sys_name"] + extract_tag_keys(mapping)
-        fields = extract_field_keys(mapping)
-
-        prom_dict = {
-            "info": Gauge(
-                f"{base_name}_info", f"{desc} info", tags, registry=prometheus_registry
-            )
-        }
-        for field in fields:
-            prom_dict[f"{measurement}_{field}"] = Gauge(
-                f"{base_name}_{field}",
-                f"{desc} - {field}",
-                tags,
-                registry=prometheus_registry,
-            )
-        prometheus_metrics[measurement] = prom_dict
-
-    # Start HTTP server in background thread
-    from transport_metrics import TransportMetrics
-
-    global transport_metrics
-    transport_metrics = TransportMetrics()
-    prometheus_registry.register(transport_metrics)
-    from host_metrics import HostPerformanceMetrics
-
-    global host_performance_metrics
-    host_performance_metrics = HostPerformanceMetrics(
-        statistics_fetch_time=max(300, CMD.intervalTime)
-    )
-    prometheus_registry.register(host_performance_metrics)
-    start_prometheus_server()
-
-
-class PrometheusHandler(BaseHTTPRequestHandler):
-    """HTTP handler for Prometheus metrics endpoint."""
-
-    def do_GET(self):
-        # Handle path parsing to ignore query params and trailing slashes
-        parsed_path = urlparse(self.path)
-        clean_path = parsed_path.path.rstrip("/")
-
-        if clean_path == "/metrics":
-            try:
-                self.send_response(200)
-                self.send_header("Content-Type", CONTENT_TYPE_LATEST)
-                self.end_headers()
-                self.wfile.write(generate_latest(prometheus_registry))
-            except Exception as e:
-                LOG.error(f"Error generating Prometheus metrics: {e}")
-                self.send_response(500)
-                self.end_headers()
-        elif clean_path == "/health":
-            self.send_response(200)
-            self.send_header("Content-Type", "text/plain")
-            self.end_headers()
-            self.wfile.write(b"OK")
-        else:
-            self.send_response(404)
-            self.end_headers()
-
-    def log_message(self, format, *args):  # pylint: disable=redefined-builtin
-        # Log to the standard collector logger if debug is enabled
-        if CMD.debug:
-            LOG.debug(
-                "Prometheus HTTP: %s - - [%s] %s\n"
-                % (self.client_address[0], self.log_date_time_string(), format % args)
-            )
-
-
-def start_prometheus_server():
-    """Start Prometheus metrics HTTP server in background thread."""
-
-    def run_server():
-        try:
-            # Use ThreadingHTTPServer to handle multiple concurrent requests (e.g. browser keep-alive + actual scrape)
-            prometheus_server = ThreadingHTTPServer(
-                ("", CMD.prometheus_port), PrometheusHandler
-            )
-            LOG.info(f"Prometheus metrics server started on port {CMD.prometheus_port}")
-            LOG.info(
-                f"Metrics available at: http://0.0.0.0:{CMD.prometheus_port}/metrics"
-            )
-            prometheus_server.serve_forever()
-        except Exception as e:
-            LOG.error(f"Failed to start Prometheus server: {e}")
-
-    server_thread = Thread(target=run_server, daemon=True)
-    server_thread.start()
-
-
-def send_to_prometheus(measurement, tags, fields):
-    """
-    Send metrics to Prometheus.
-
-    Args:
-        measurement (str): Measurement name (e.g., 'disks', 'controllers')
-        tags (dict): Tag dictionary with label values
-        fields (dict): Field dictionary with metric values
-    """
-    if not PROMETHEUS_AVAILABLE:
-        return
-
-    if measurement not in prometheus_metrics:
-        LOG.debug(f"No Prometheus metrics defined for measurement: {measurement}")
-        return
-
-    measurement_metrics = prometheus_metrics[measurement]
-
-    try:
-        if PROMETHEUS_AVAILABLE:
-            EPA_METRIC_COUNT.labels(
-                endpoint=measurement, system=tags.get("sys_name", "unknown")
-            ).inc(len(fields))
-        if measurement == "disks":
-            # Remove any tags that aren't in Prometheus label definition and ensure required labels exist
-            dtags = {
-                "sys_id": tags.get("sys_id", "unknown"),
-                "sys_name": tags.get("sys_name", "unknown"),
-                "sys_tray": tags.get("sys_tray", "unknown"),
-                "sys_tray_slot": tags.get("sys_tray_slot", "unknown"),
-                "vol_group_name": tags.get("vol_group_name", "unknown"),
-            }
-
-            updates = []
-            if "combined_iops" in fields and fields["combined_iops"] is not None:
-                updates.append(("iops", (), fields["combined_iops"]))
-
-            for direction, field in [
-                ("read", "read_throughput"),
-                ("write", "write_throughput"),
-                ("combined", "combined_throughput"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    updates.append(("throughput", (direction,), fields[field]))
-                    updates.append(("throughput_mib", (direction,), fields[field]))
-
-            for operation, field in [
-                ("read", "read_response_time"),
-                ("write", "write_response_time"),
-                ("combined", "combined_response_time"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    updates.append(
-                        ("response_time", (operation,), fields[field] / 1000.0)
-                    )
-
-            if (
-                "spareBlocksRemainingPercent" in fields
-                and fields["spareBlocksRemainingPercent"] is not None
-            ):
-                updates.append(
-                    (
-                        "ssd_wear",
-                        ("spare_blocks_remaining",),
-                        fields["spareBlocksRemainingPercent"],
-                    )
-                )
-            if (
-                "percentEnduranceUsed" in fields
-                and fields["percentEnduranceUsed"] is not None
-            ):
-                updates.append(
-                    ("ssd_wear", ("endurance_used",), fields["percentEnduranceUsed"])
-                )
-
-            disk_key = (dtags["sys_id"], dtags["sys_tray"], dtags["sys_tray_slot"])
-            base_labels = tuple(dtags.values())
-            with _DISK_SERIES_LOCK:
-                previous_labels, children = _DISK_SERIES.get(
-                    disk_key, (base_labels, set())
-                )
-                if previous_labels != base_labels:
-                    for metric_key, extra_labels in children:
-                        measurement_metrics[metric_key].remove(
-                            *previous_labels, *extra_labels
-                        )
-                    children = set()
-                for metric_key, extra_labels, value in updates:
-                    measurement_metrics[metric_key].labels(
-                        *base_labels, *extra_labels
-                    ).set(value)
-                    children.add((metric_key, extra_labels))
-                _DISK_SERIES[disk_key] = (base_labels, children)
-
-        elif measurement == "controllers":
-            # Controller IOPS
-            for operation, field in [
-                ("read", "readIOps"),
-                ("write", "writeIOps"),
-                ("other", "otherIOps"),
-                ("combined", "combinedIOps"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["iops"].labels(**tags, operation=operation).set(
-                        fields[field]
-                    )
-
-            # Controller throughput
-            for direction, field in [
-                ("read", "readThroughput"),
-                ("write", "writeThroughput"),
-                ("combined", "combinedThroughput"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["throughput"].labels(
-                        **tags, direction=direction
-                    ).set(fields[field])
-
-            # CPU utilization
-            for metric, field in [
-                ("max", "maxCpuUtilization"),
-                ("average", "cpuAvgUtilization"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["cpu_utilization"].labels(
-                        **tags, metric=metric
-                    ).set(fields[field])
-
-            # Cache hit rate
-            if (
-                "cacheHitBytesPercent" in fields
-                and fields["cacheHitBytesPercent"] is not None
-            ):
-                measurement_metrics["cache_hit"].labels(**tags).set(
-                    fields["cacheHitBytesPercent"]
-                )
-
-        elif measurement == "volumes":
-            # Volume IOPS
-            for operation, field in [
-                ("read", "read_iops"),
-                ("write", "write_iops"),
-                ("other", "other_iops"),
-                ("combined", "combined_iops"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["iops"].labels(**tags, operation=operation).set(
-                        fields[field]
-                    )
-
-            # Volume throughput
-            for direction, field in [
-                ("read", "read_throughput"),
-                ("write", "write_throughput"),
-                ("combined", "combined_throughput"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["throughput"].labels(
-                        **tags, direction=direction
-                    ).set(fields[field])
-
-            # Volume response time
-            for operation, field in [
-                ("read", "read_response_time"),
-                ("write", "write_response_time"),
-                ("combined", "combined_response_time"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["response_time"].labels(
-                        **tags, operation=operation
-                    ).set(fields[field] / 1000.0)
-
-            # Map remaining fields from VOLUME_LIVE_MAPPING directly instead of 'raw_' iteration
-            if "raw_stats" in measurement_metrics:
-                ignore_keys = {
-                    "read_iops",
-                    "write_iops",
-                    "other_iops",
-                    "combined_iops",
-                    "read_throughput",
-                    "write_throughput",
-                    "combined_throughput",
-                    "read_response_time",
-                    "write_response_time",
-                    "combined_response_time",
-                }
-                for field_key, field_val in fields.items():
-                    if (
-                        isinstance(field_val, (int, float))
-                        and field_key not in ignore_keys
-                    ):
-                        measurement_metrics["raw_stats"].labels(
-                            **tags, stat=field_key
-                        ).set(field_val)
-
-        elif measurement == "interface":
-            # Interface IOPS
-            for operation, field in [
-                ("read", "readIOps"),
-                ("write", "writeIOps"),
-                ("other", "otherIOps"),
-                ("combined", "combinedIOps"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["iops"].labels(**tags, operation=operation).set(
-                        fields[field]
-                    )
-
-            # Interface throughput
-            for direction, field in [
-                ("read", "readThroughput"),
-                ("write", "writeThroughput"),
-                ("combined", "combinedThroughput"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["throughput"].labels(
-                        **tags, direction=direction
-                    ).set(fields[field])
-
-            # Queue depth
-            for metric, field in [
-                ("total", "queueDepthTotal"),
-                ("max", "queueDepthMax"),
-            ]:
-                if field in fields and fields[field] is not None:
-                    measurement_metrics["queue_depth"].labels(
-                        **tags, metric=metric
-                    ).set(fields[field])
-
-        elif measurement == "power":
-            if "total_power" in fields and fields["total_power"] is not None:
-                measurement_metrics["total_power"].labels(**tags).set(
-                    fields["total_power"]
-                )
-
-        elif measurement == "temp":
-            if "temp" in fields and fields["temp"] is not None:
-                measurement_metrics["temperature"].labels(**tags).set(fields["temp"])
-
-        elif measurement == "flashcache":
-            # Bytes metrics
-            for gauge_m in [
-                "availableBytes",
-                "allocatedBytes",
-                "populatedCleanBytes",
-                "populatedDirtyBytes",
-            ]:
-                if gauge_m in fields and fields[gauge_m] is not None:
-                    measurement_metrics["bytes"].labels(**tags, metric=gauge_m).set(
-                        fields[gauge_m]
-                    )
-
-            # Component counts
-            for comp_m in ["cached_volumes_count", "cache_drive_count"]:
-                if comp_m in fields and fields[comp_m] is not None:
-                    measurement_metrics["components"].labels(**tags, metric=comp_m).set(
-                        fields[comp_m]
-                    )
-
-            # Ops and Blocks
-            for c in FLASHCACHE_REALTIME_COUNTERS:
-                if c in fields and fields[c] is not None:
-                    if "Blocks" in c:
-                        measurement_metrics["blocks"].labels(**tags, metric=c).set(
-                            fields[c]
-                        )
-                    else:
-                        measurement_metrics["ops"].labels(**tags, metric=c).set(
-                            fields[c]
-                        )
-
-        # Log successful Prometheus update with timestamp
-        # LOG.info(f"Prometheus metrics updated for '{measurement}' at {datetime.now().strftime('%Y-%m-%d %H:%M:%S')}")
-
-    except Exception as e:
-        import traceback
-
-        LOG.error(
-            f"Error sending {measurement} metrics to Prometheus: {e}\n{traceback.format_exc()}"
-        )
-
-
-#######################
 # HELPER FUNCTIONS ####
 #######################
 
 
 def should_collect_config_data():
-    """
-    Determine if config data should be collected this iteration.
-
-    Uses a smart interval-aware approach that handles different collector intervals:
-    - If config interval == collector interval: Always collect (every iteration)
-    - If config interval > collector interval: Use iteration-based timing
-    - Special case: Always collect on iteration 1 to populate caches immediately
-    - Debug mode: Force collection every iteration with --debug-force-config
-
-    Config data changes infrequently, so collect only every N minutes based on
-    the relationship between CONFIG_COLLECTION_INTERVAL_MINUTES and CMD.intervalTime.
-
-    Returns True when config data should be collected this iteration.
-    """
-
-    # Note: Iteration counter is incremented once per cycle in the main loop
-
-    # Force collection every iteration in debug mode
-    if CMD.debug_force_config:
-        LOG.debug(
-            f"Config collection: Iteration {_CONFIG_COLLECTION_ITERATION_COUNTER}, forced collection (--debug-force-config)"
-        )
-        return True
-
-    # Always collect on first iteration to populate caches immediately
-    # This ensures volume name correlation cache is available for performance data
-    if _CONFIG_COLLECTION_ITERATION_COUNTER == 1:
-        LOG.debug(
-            "Config collection: Iteration 1, collecting config data (first iteration cache population)"
-        )
-        return True
-
-    collector_interval_minutes = CMD.intervalTime / 60.0
-
-    if CONFIG_COLLECTION_INTERVAL_MINUTES == collector_interval_minutes:
-        # Equal case: collect every iteration since interval matches exactly
-        LOG.debug(
-            f"Config collection: Every iteration (intervals match: {CONFIG_COLLECTION_INTERVAL_MINUTES} min)"
-        )
-        return True
-    else:
-        # Greater case: config interval > collector interval, use iteration-based timing
-        config_interval_iterations = int(
-            CONFIG_COLLECTION_INTERVAL_MINUTES * 60 // CMD.intervalTime
-        )
-        should_collect = (
-            _CONFIG_COLLECTION_ITERATION_COUNTER % config_interval_iterations
-        ) == 1
-
-        if should_collect:
-            LOG.debug(
-                f"Config collection: Iteration {_CONFIG_COLLECTION_ITERATION_COUNTER}, "
-                f"collecting every {config_interval_iterations} iterations "
-                f"({CONFIG_COLLECTION_INTERVAL_MINUTES} min config / {collector_interval_minutes} min collector)"
-            )
-        else:
-            LOG.debug(
-                f"Config collection: Iteration {_CONFIG_COLLECTION_ITERATION_COUNTER}, "
-                f"skipping (next collection in {config_interval_iterations - (_CONFIG_COLLECTION_ITERATION_COUNTER % config_interval_iterations)} iterations)"
-            )
-
-        return should_collect
+    return CMD.debug_force_config or _CONFIG_COLLECTION_DUE
 
 
 def write_to_outputs(json_body, measurement_type="metrics"):
@@ -1497,7 +854,7 @@ def write_to_outputs(json_body, measurement_type="metrics"):
     """
     # Stamp points client-side if caller didn't provide time so retries/batching
     # do not shift the effective measurement timestamp.
-    point_time = int(datetime.now(timezone.utc).timestamp())
+    point_time = int(datetime.now(UTC).timestamp())
     for metric in json_body:
         if isinstance(metric, dict) and "time" not in metric:
             metric["time"] = point_time
@@ -1531,7 +888,7 @@ def _get_live_statistics_snapshot(session, system_id):
             session,
             f"{get_controller('sys')}/{system_id}/live-statistics",
         )
-    except Exception as exc:  # pylint: disable=broad-exception-caught
+    except (requests.RequestException, ValueError) as exc:
         LOG.warning("Could not retrieve live statistics snapshot: %s", exc)
         return None
 
@@ -1540,7 +897,10 @@ def _extract_live_stats_section(live_stats_payload, section_key):
     """Return list payload for a live statistics section across known payload shapes."""
     if isinstance(live_stats_payload, dict):
         section = live_stats_payload.get(section_key, [])
-        return section if isinstance(section, list) else []
+        if not isinstance(section, list):
+            LOG.warning("Expected a list for live statistics section %s", section_key)
+            return []
+        return section
 
     if isinstance(live_stats_payload, list):
         type_map = {
@@ -1573,7 +933,7 @@ def _parse_stats_timestamp(stats, default_ts):
         if val > 100_000_000_000:
             return val / 1000.0
         return val
-    except ValueError:
+    except (TypeError, ValueError, OverflowError):
         try:
             if isinstance(api_ts_val, str) and "T" in api_ts_val:
                 iso_str = api_ts_val.replace("Z", "+00:00")
@@ -1582,6 +942,30 @@ def _parse_stats_timestamp(stats, default_ts):
             pass
 
     return float(default_ts)
+
+
+def _object_rows(payload, description):
+    if not isinstance(payload, list) or any(
+        not isinstance(row, dict) for row in payload
+    ):
+        raise ValueError(f"Expected a list of objects for {description}")
+    return payload
+
+
+def _dict_rows(payload, description):
+    for row in payload:
+        if isinstance(row, dict):
+            yield row
+        else:
+            LOG.warning("Skipping non-object %s row", description)
+
+
+def _live_values(stats, fields, default_ts):
+    values = {field: float(stats.get(field, 0)) for field in fields}
+    values["timestamp"] = _parse_stats_timestamp(stats, default_ts)
+    if not all(math.isfinite(value) for value in values.values()):
+        raise ValueError("Non-finite live statistics value")
+    return values
 
 
 def get_controller(query):
@@ -1630,33 +1014,54 @@ def get_drive_location(sys_id, session):
     ::return: returns a dictionary containing the disk id matched up against
     the tray id it is located in:
     """
-    hardware_list = session.get(
-        f"{get_controller('sys')}/{sys_id}/hardware-inventory"
-    ).json()
-    tray_list = hardware_list["trays"]
-    drive_list = hardware_list["drives"]
+    hardware_list = get_json(
+        session, f"{get_controller('sys')}/{sys_id}/hardware-inventory"
+    )
+    if not isinstance(hardware_list, dict):
+        raise ValueError("Expected a hardware inventory object")
+    tray_list = _object_rows(hardware_list.get("trays"), "inventory trays")
+    drive_list = _object_rows(hardware_list.get("drives"), "inventory drives")
     tray_ids = {}
     drive_location = {}
 
     for tray in tray_list:
-        tray_ids[tray["trayRef"]] = tray["trayId"]
+        if isinstance(tray.get("trayRef"), str):
+            tray_ids[tray["trayRef"]] = tray.get("trayId")
 
     for drive in drive_list:
-        drive_tray = drive["physicalLocation"]["trayRef"]
-        tray_id = tray_ids.get(drive_tray)
-        if tray_id != "none":
-            drive_location[drive["driveRef"]] = [
-                tray_id,
-                drive["physicalLocation"]["slot"],
-                str(drive.get("driveMediaType", "unknown")),
-                drive.get("currentVolumeGroupRef"),
-            ]
-        else:
-            LOG.error("Error matching drive to a tray in the storage system")
+        try:
+            location = drive["physicalLocation"]
+            tray_id = _drive_position(tray_ids[location["trayRef"]])
+            slot_id = _drive_position(location["slot"])
+            drive_id = drive["driveRef"]
+            if not isinstance(drive_id, str) or not drive_id:
+                raise ValueError("missing drive reference")
+        except (KeyError, TypeError, ValueError) as exc:
+            LOG.warning(
+                "Skipping incomplete inventory location for drive %r: %s",
+                drive.get("driveRef"),
+                exc,
+            )
+            continue
+        drive_location[drive_id] = [
+            tray_id,
+            slot_id,
+            str(drive.get("driveMediaType", "unknown")),
+            drive.get("currentVolumeGroupRef"),
+        ]
     return drive_location
 
 
-@metrics_timer("symbol_stats")
+def _drive_position(value):
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError("expected a numeric tray or slot")
+    position = int(value)
+    if position < 0:
+        raise ValueError("negative tray or slot")
+    return position
+
+
+@exporter.timed("symbol_stats")
 def collect_symbol_stats(system_info):
     """
     Collects temp sensor and PSU consumption (W) and posts them to Prometheus
@@ -1668,89 +1073,87 @@ def collect_symbol_stats(system_info):
 
     try:
         session = get_session()
-        json_body = list()
-        # PSU
-        psu_response = session.get(
-            f"{get_controller('sys')}/{sys_id}/symbol/getEnergyStarData",
-            params={"controller": "auto", "verboseErrorResponse": "false"},
-            timeout=(6.10, CMD.intervalTime * 2),
-        ).json()
-
-        if psu_response and psu_response.get("energyStarData"):
-            psu_total = psu_response["energyStarData"].get("totalPower")
-            if psu_total is not None:
-                if CMD.showPower:
-                    LOG.info("PSU response (total): %s", psu_total)
-                item = {
-                    "measurement": "power",
-                    "tags": {"sys_id": sys_id, "sys_name": sys_name},
-                    "fields": {"total_power": int(psu_total)},
-                }
-                if not CMD.include or item["measurement"] in CMD.include:
-                    json_body.append(item)
-                    # Send to Prometheus
-                    send_to_prometheus(
-                        item["measurement"], item["tags"], item["fields"]
-                    )
-                    LOG.debug(f"Added {item['measurement']} measurement to collection")
+        json_body = []
+        for measurement, endpoint in (
+            ("power", "getEnergyStarData"),
+            ("temp", "getEnclosureTemperatures"),
+        ):
+            if CMD.include and measurement not in CMD.include:
+                continue
+            try:
+                response = get_json(
+                    session,
+                    f"{get_controller('sys')}/{sys_id}/symbol/{endpoint}",
+                    params={"controller": "auto", "verboseErrorResponse": "false"},
+                    timeout=(6.10, CMD.intervalTime * 2),
+                )
+                if not isinstance(response, dict):
+                    raise ValueError(f"Expected an object from {endpoint}")
+                tags = {"sys_id": sys_id, "sys_name": sys_name}
+                if measurement == "power":
+                    data = response.get("energyStarData")
+                    if data is None:
+                        continue
+                    if not isinstance(data, dict):
+                        raise ValueError("Expected an energyStarData object")
+                    psu_total = data.get("totalPower")
+                    if psu_total is None:
+                        continue
+                    if CMD.showPower:
+                        LOG.info("PSU response (total): %s", psu_total)
+                    points = [(tags, {"total_power": int(psu_total)})]
                 else:
-                    LOG.debug(
-                        f"Skipped {item['measurement']} measurement (not in --include filter)"
+                    sensors = response.get("thermalSensorData")
+                    if sensors is None:
+                        continue
+                    if CMD.showSensor:
+                        LOG.info("Sensor response: %s", sensors)
+                    points = []
+                    for i, sensor in enumerate(order_sensor_response_list(sensors)):
+                        try:
+                            temp = int(sensor["currentTemp"])
+                        except (KeyError, TypeError, ValueError, OverflowError) as exc:
+                            LOG.warning(
+                                "Skipping invalid temperature for %s: %s",
+                                sensor["thermalSensorRef"],
+                                exc,
+                            )
+                            continue
+                        points.append(
+                            (
+                                {
+                                    **tags,
+                                    "sensor": sensor["thermalSensorRef"],
+                                    "sensor_seq": f"sensor_{i}",
+                                },
+                                {"temp": temp},
+                            )
+                        )
+                for point_tags, fields in points:
+                    json_body.append(
+                        {
+                            "measurement": measurement,
+                            "tags": point_tags,
+                            "fields": fields,
+                        }
                     )
-                LOG.info("LOG: PSU data prepared")
-        else:
-            LOG.debug(
-                "LOG: PSU data unavailable or unsupported, skipping power measurement"
-            )
-
-        # ENVIRONMENTAL SENSORS
-        response = session.get(
-            f"{get_controller('sys')}/{sys_id}/symbol/getEnclosureTemperatures",
-            params={"controller": "auto", "verboseErrorResponse": "false"},
-            timeout=(6.10, CMD.intervalTime * 2),
-        ).json()
-
-        if response and response.get("thermalSensorData"):
-            if CMD.showSensor:
-                LOG.info("Sensor response: %s", response["thermalSensorData"])
-            env_response = order_sensor_response_list(response)
-            for i, sensor in enumerate(env_response):
-                sensor_id = sensor["thermalSensorRef"]
-                sensor_order = f"sensor_{i}"
-                item = {
-                    "measurement": "temp",
-                    "tags": {
-                        "sensor": sensor_id,
-                        "sensor_seq": sensor_order,
-                        "sys_id": sys_id,
-                        "sys_name": sys_name,
-                    },
-                    "fields": {"temp": int(sensor["currentTemp"])},
-                }
-                if not CMD.include or item["measurement"] in CMD.include:
-                    json_body.append(item)
-                    # Send to Prometheus
-                    send_to_prometheus(
-                        item["measurement"], item["tags"], item["fields"]
-                    )
-            LOG.info("LOG: sensor data prepared")
-        else:
-            LOG.debug("LOG: sensor data unavailable, skipping temp measurements")
-
-        LOG.debug(f"collect_symbol_stats: Prepared {len(json_body)} measurements")
+                    exporter.publish(measurement, point_tags, fields)
+            except (
+                requests.RequestException,
+                TypeError,
+                ValueError,
+                OverflowError,
+            ) as exc:
+                LOG.warning(
+                    "Could not collect %s for %s: %s", measurement, sys_name, exc
+                )
         write_to_outputs(json_body, "SYMbol V2 PSU and sensor readings")
-
-    except RuntimeError:
-        LOG.error(
-            f"Error when attempting to post tmp sensors data for {system_info['name']}/{system_info['wwn']}"
-        )
-
     finally:
         # Reset controller selection for next collection session
         set_current_controller_index(None)
 
 
-@metrics_timer("transport")
+@exporter.timed("transport")
 def collect_transport_metrics(system_info):
     """Collect supported SANtricity 12.1 transport snapshots."""
     if transport_metrics is None:
@@ -1769,7 +1172,7 @@ def collect_transport_metrics(system_info):
         set_current_controller_index(None)
 
 
-@metrics_timer("host_performance")
+@exporter.timed("host_performance")
 def collect_host_performance_metrics(system_info):
     """Collect gated analyzed host, interface, and host-LUN performance."""
     if host_performance_metrics is None:
@@ -1788,20 +1191,13 @@ def collect_host_performance_metrics(system_info):
         set_current_controller_index(None)
 
 
-def collect_storage_metrics(system_info, live_stats_snapshot=None):
-    """
-    Collects all defined storage metrics and posts them to Prometheus: drives, system stats,
-    interfaces, and volumes
-    :param sys: The JSON object of a storage system
-    """
-
-    # Set controller for consistent selection within this collection session
+def _collect_disk_metrics(system_info, json_body):
+    sys_id, sys_name = system_info["wwn"], system_info["name"]
     if len(CMD.api) > 1:
         set_current_controller_index(random.randrange(0, 2))
 
     try:
         session = get_session()
-        json_body = list()
         try:
             drive_stats_list = get_drive_statistics(
                 session,
@@ -1810,8 +1206,14 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
             )
         except (requests.exceptions.RequestException, ValueError) as exc:
             LOG.warning("Could not retrieve analyzed drive statistics: %s", exc)
-            drive_stats_list = []
-        drive_locations = get_drive_location(sys_id, session)
+            return
+        if not drive_stats_list:
+            return
+        try:
+            drive_locations = get_drive_location(sys_id, session)
+        except (requests.RequestException, ValueError) as exc:
+            LOG.warning("Could not retrieve drive locations for %s: %s", sys_name, exc)
+            drive_locations = {}
         group_names = {}
         if any(
             not stats.get("volGroupName")
@@ -1833,7 +1235,7 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                     pool.get("volumeGroupRef") or pool.get("id"): pool.get("name")
                     or pool.get("label")
                     for pool in pools
-                    if (pool.get("volumeGroupRef") or pool.get("id"))
+                    if isinstance(pool.get("volumeGroupRef") or pool.get("id"), str)
                     and (pool.get("name") or pool.get("label"))
                 }
             except (requests.exceptions.RequestException, ValueError) as exc:
@@ -1850,26 +1252,28 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                 else:
                     LOG.warning(f"Could not find location for drive {stats['diskId']}")
 
-        # Get firmware version to determine API capabilities
-        fw_resp = session.get(f"{get_controller('fw')}/{sys_id}/versions").json()
-        fw_cv = fw_resp["codeVersions"]
-        major_vers = 0
-        minor_vers = 0
-        for mod in range(len(fw_cv)):
-            if fw_cv[mod]["codeModule"] == "management":
-                parts = (fw_cv[mod]["versionString"]).split(".")
-                if len(parts) >= 2:
-                    major_vers = int(parts[0])
-                    minor_vers = int(parts[1])
-                break
+        version = None
+        try:
+            version = release_version(
+                get_json(session, f"{get_controller('fw')}/{sys_id}/versions")
+            )
+            if version is None:
+                LOG.warning(
+                    "Could not determine firmware release for %s; skipping SSD wear",
+                    sys_name,
+                )
+        except (requests.RequestException, ValueError) as exc:
+            LOG.warning(
+                "Could not discover firmware for SSD wear on %s: %s", sys_name, exc
+            )
 
-        # Get SSD wear statistics from the drives endpoint
         ssd_wear_dict = {}
-        if major_vers >= 12 or (major_vers == 11 and minor_vers >= 80):
+        if version is not None and version >= (11, 80):
             try:
-                drive_response = session.get(
-                    f"{get_controller('sys')}/{sys_id}/drives"
-                ).json()
+                drive_response = _object_rows(
+                    get_json(session, f"{get_controller('sys')}/{sys_id}/drives"),
+                    "SSD wear drive inventory",
+                )
 
                 for drive in drive_response:
                     if str(drive.get("driveMediaType")).lower() != "ssd":
@@ -1878,7 +1282,11 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                     drive_id = drive.get("id") or drive.get("driveRef")
                     ssd_wear = drive.get("ssdWearLife")
 
-                    if drive_id and isinstance(ssd_wear, dict):
+                    if (
+                        isinstance(drive_id, str)
+                        and drive_id
+                        and isinstance(ssd_wear, dict)
+                    ):
                         wear_data = {}
                         if "spareBlocksRemainingPercent" in ssd_wear:
                             wear_data["spareBlocksRemainingPercent"] = ssd_wear[
@@ -1895,18 +1303,8 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                 LOG.info(f"Found SSD wear data for {len(ssd_wear_dict)} drives")
             except (requests.exceptions.RequestException, KeyError, ValueError) as e:
                 LOG.warning(f"Could not retrieve SSD wear statistics: {e}")
-        else:
-            version_string = next(
-                (
-                    fw_cv[mod]["versionString"]
-                    for mod in range(len(fw_cv))
-                    if fw_cv[mod]["codeModule"] == "management"
-                ),
-                "unknown",
-            )
-            LOG.warning(
-                f"SSD wear level ignored for this SANtricity version {version_string}"
-            )
+        elif version is not None:
+            LOG.debug("SSD wear is unsupported on firmware %s", version)
 
         for stats in drive_stats_list:
             pdict = {}
@@ -1920,7 +1318,9 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                 and disk_location_info
                 and len(disk_location_info) > 3
             ):
-                vol_group_name = group_names.get(disk_location_info[3])
+                group_ref = disk_location_info[3]
+                if isinstance(group_ref, str):
+                    vol_group_name = group_names.get(group_ref)
 
             if disk_id and ssd_wear_dict and disk_id in ssd_wear_dict:
                 wear_data = ssd_wear_dict[disk_id]
@@ -1952,17 +1352,22 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                 if len(disk_location_info) > 2:
                     drive_media_type = disk_location_info[2]
             else:
-                # Fallback to trayRef and driveSlot from stats if location info is unavailable
-                tray_id = stats.get("trayRef", 99)
-                slot_id = stats.get("driveSlot", 999)
+                try:
+                    tray_id = _drive_position(stats.get("trayRef"))
+                    slot_id = _drive_position(stats.get("driveSlot"))
+                except ValueError as exc:
+                    LOG.warning(
+                        "Skipping drive %s without a usable location: %s", disk_id, exc
+                    )
+                    continue
 
             disk_item = {
                 "measurement": "disks",
                 "tags": {
                     "sys_id": sys_id,
                     "sys_name": sys_name,
-                    "sys_tray": f"{tray_id:02.0f}",
-                    "sys_tray_slot": f"{slot_id:03.0f}",
+                    "sys_tray": f"{tray_id:02d}",
+                    "sys_tray_slot": f"{slot_id:03d}",
                     "driveMediaType": drive_media_type,
                 },
                 "fields": fields_dict,
@@ -1976,11 +1381,25 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
             if not CMD.include or disk_item["measurement"] in CMD.include:
                 json_body.append(disk_item)
                 # Send to Prometheus
-                send_to_prometheus(
+                exporter.publish(
                     disk_item["measurement"], disk_item["tags"], disk_item["fields"]
                 )
 
-        # Interface collection: live-only
+    finally:
+        set_current_controller_index(None)
+
+
+def collect_storage_metrics(system_info, live_stats_snapshot=_UNFETCHED):
+    """Collect selected disk measurements and live interface and volume metrics."""
+    sys_id, sys_name = system_info["wwn"], system_info["name"]
+    json_body = []
+    if not CMD.include or "disks" in CMD.include:
+        _collect_disk_metrics(system_info, json_body)
+    needs_live = not CMD.include or {"interface", "volumes"}.intersection(CMD.include)
+    if needs_live and live_stats_snapshot is _UNFETCHED:
+        live_stats_snapshot = _get_live_statistics_snapshot(get_session(), sys_id)
+
+    if not CMD.include or "interface" in CMD.include:
         interface_stats_list = _extract_live_stats_section(
             live_stats_snapshot, "interfaceStats"
         )
@@ -1988,27 +1407,45 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
             LOG.info("Live interface stats unavailable this iteration.")
         else:
             if CMD.showInterfaceNames:
-                for stats in interface_stats_list:
+                for stats in _dict_rows(interface_stats_list, "interface statistics"):
                     LOG.info(stats.get("interfaceId", stats.get("id", "unknown")))
 
             current_ts = time.time()
             produced_if_points = 0
-            for stats in interface_stats_list:
-                interface_id = stats.get("interfaceId", stats.get("id", "unknown"))
-                prev_stats = _INTERFACE_STATS_CACHE.get(interface_id)
-
-                current_values = {
-                    "timestamp": _parse_stats_timestamp(stats, current_ts),
-                    "readOps": float(stats.get("readOps", 0)),
-                    "writeOps": float(stats.get("writeOps", 0)),
-                    "otherOps": float(stats.get("otherOps", 0)),
-                    "readBytes": float(stats.get("readBytes", 0)),
-                    "writeBytes": float(stats.get("writeBytes", 0)),
-                    "readTimeTotal": float(stats.get("readTimeTotal", 0)),
-                    "writeTimeTotal": float(stats.get("writeTimeTotal", 0)),
-                    "otherTimeTotal": float(stats.get("otherTimeTotal", 0)),
-                }
-                _INTERFACE_STATS_CACHE[interface_id] = current_values
+            for stats in _dict_rows(interface_stats_list, "interface statistics"):
+                interface_id = stats.get("interfaceId") or stats.get("id")
+                if not isinstance(interface_id, str) or not interface_id:
+                    LOG.warning(
+                        "Skipping live interface statistics without an interface ID"
+                    )
+                    continue
+                try:
+                    current_values = _live_values(
+                        stats,
+                        (
+                            "readOps",
+                            "writeOps",
+                            "otherOps",
+                            "readBytes",
+                            "writeBytes",
+                            "readTimeTotal",
+                            "writeTimeTotal",
+                            "otherTimeTotal",
+                            "queueDepthMax",
+                            "queueDepthTotal",
+                        ),
+                        current_ts,
+                    )
+                except (TypeError, ValueError, OverflowError) as exc:
+                    LOG.warning(
+                        "Skipping invalid live statistics for interface %s: %s",
+                        interface_id,
+                        exc,
+                    )
+                    continue
+                cache_key = (sys_id, interface_id)
+                prev_stats = _INTERFACE_STATS_CACHE.get(cache_key)
+                _INTERFACE_STATS_CACHE[cache_key] = current_values
 
                 if not prev_stats:
                     continue
@@ -2095,8 +1532,8 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                     "combinedResponseTime": combined_response_time,
                     "combinedThroughput": combined_throughput,
                     "otherIOps": other_iops,
-                    "queueDepthMax": float(stats.get("queueDepthMax", 0)),
-                    "queueDepthTotal": float(stats.get("queueDepthTotal", 0)),
+                    "queueDepthMax": current_values["queueDepthMax"],
+                    "queueDepthTotal": current_values["queueDepthTotal"],
                     "readIOps": read_iops,
                     "readOps": delta_read_ops,
                     "readResponseTime": read_response_time,
@@ -2122,7 +1559,7 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
 
                 if not CMD.include or if_item["measurement"] in CMD.include:
                     json_body.append(if_item)
-                    send_to_prometheus(
+                    exporter.publish(
                         if_item["measurement"], if_item["tags"], if_item["fields"]
                     )
                     produced_if_points += 1
@@ -2132,9 +1569,7 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                     "No live interface deltas produced this iteration (first run or counter reset)"
                 )
 
-        if live_stats_snapshot is None:
-            live_stats_snapshot = _get_live_statistics_snapshot(session, sys_id)
-
+    if not CMD.include or "volumes" in CMD.include:
         volume_stats_list = _extract_live_stats_section(
             live_stats_snapshot, "volumeStats"
         )
@@ -2142,45 +1577,64 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
             LOG.info("Live volume stats unavailable this iteration.")
         else:
             if CMD.showVolumeNames:
-                for stats in volume_stats_list:
+                for stats in _dict_rows(volume_stats_list, "volume statistics"):
                     LOG.info(stats.get("volumeName", stats.get("volumeId", "unknown")))
 
             current_ts = time.time()
             produced_points = 0
-            for stats in volume_stats_list:
-                volume_name = stats.get("volumeName", stats.get("volumeId", "unknown"))
+            for stats in _dict_rows(volume_stats_list, "volume statistics"):
+                volume_name = stats.get("volumeName") or stats.get("volumeId")
+                if not isinstance(volume_name, str) or not volume_name:
+                    LOG.warning(
+                        "Skipping live volume statistics without a volume name or ID"
+                    )
+                    continue
                 if volume_name.startswith("repos_"):
                     LOG.debug(f"Skipping repository volume {volume_name}")
                     continue
 
                 vol_ref = stats.get("volumeId") or stats.get("volumeRef") or volume_name
-                prev_stats = _VOLUME_STATS_CACHE.get(vol_ref)
-
-                current_values = {
-                    "timestamp": _parse_stats_timestamp(stats, current_ts),
-                    "readOps": float(stats.get("readOps", 0)),
-                    "writeOps": float(stats.get("writeOps", 0)),
-                    "otherOps": float(stats.get("otherOps", 0)),
-                    "readBytes": float(stats.get("readBytes", 0)),
-                    "writeBytes": float(stats.get("writeBytes", 0)),
-                    "readTimeTotal": float(stats.get("readTimeTotal", 0)),
-                    "writeTimeTotal": float(stats.get("writeTimeTotal", 0)),
-                    "otherTimeTotal": float(stats.get("otherTimeTotal", 0)),
-                    "flashCacheReadHitBytes": float(
-                        stats.get("flashCacheReadHitBytes", 0)
-                    ),
-                    "flashCacheReadHitOps": float(stats.get("flashCacheReadHitOps", 0)),
-                    "flashCacheReadHitTimeTotal": float(
-                        stats.get("flashCacheReadHitTimeTotal", 0)
-                    ),
-                    "readHitBytes": float(stats.get("readHitBytes", 0)),
-                    "readHitOps": float(stats.get("readHitOps", 0)),
-                    "writeHitBytes": float(stats.get("writeHitBytes", 0)),
-                    "writeHitOps": float(stats.get("writeHitOps", 0)),
-                    "queueDepthMax": float(stats.get("queueDepthMax", 0)),
-                    "queueDepthTotal": float(stats.get("queueDepthTotal", 0)),
-                }
-                _VOLUME_STATS_CACHE[vol_ref] = current_values
+                if not isinstance(vol_ref, str):
+                    LOG.warning(
+                        "Skipping invalid live statistics reference for volume %s",
+                        volume_name,
+                    )
+                    continue
+                try:
+                    current_values = _live_values(
+                        stats,
+                        (
+                            "readOps",
+                            "writeOps",
+                            "otherOps",
+                            "readBytes",
+                            "writeBytes",
+                            "readTimeTotal",
+                            "writeTimeTotal",
+                            "otherTimeTotal",
+                            "flashCacheReadHitBytes",
+                            "flashCacheReadHitOps",
+                            "flashCacheReadHitTimeTotal",
+                            "readHitBytes",
+                            "readHitOps",
+                            "writeHitBytes",
+                            "writeHitOps",
+                            "queueDepthMax",
+                            "queueDepthTotal",
+                        ),
+                        current_ts,
+                    )
+                    mapped_api_stats = apply_mapping(stats, VOLUME_LIVE_MAPPING)
+                except (TypeError, ValueError, OverflowError) as exc:
+                    LOG.warning(
+                        "Skipping invalid live statistics for volume %s: %s",
+                        volume_name,
+                        exc,
+                    )
+                    continue
+                cache_key = (sys_id, vol_ref)
+                prev_stats = _VOLUME_STATS_CACHE.get(cache_key)
+                _VOLUME_STATS_CACHE[cache_key] = current_values
 
                 if not prev_stats:
                     continue
@@ -2316,19 +1770,28 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                 host_names = []
                 volume_obj = _MAPPABLE_OBJECTS_CACHE.get(vol_ref)
                 if not volume_obj:
-                    for _, obj in _MAPPABLE_OBJECTS_CACHE.items():
+                    for obj in _MAPPABLE_OBJECTS_CACHE.values():
                         if obj.get("label") == volume_name:
                             volume_obj = obj
                             break
 
                 if volume_obj:
-                    list_of_mappings = volume_obj.get("listOfMappings", [])
-                    for mapping in list_of_mappings:
+                    mappings = volume_obj.get("listOfMappings")
+                    if mappings is not None and not isinstance(mappings, list):
+                        LOG.warning(
+                            "Ignoring invalid cached mappings for volume %s",
+                            volume_name,
+                        )
+                        mappings = None
+                    for mapping in _dict_rows(mappings or [], "volume mapping"):
                         map_ref = mapping.get("mapRef")
-                        if map_ref and map_ref in _HOSTS_CACHE:
+                        if isinstance(map_ref, str) and map_ref in _HOSTS_CACHE:
                             for host_info in _HOSTS_CACHE[map_ref]:
                                 host_name = host_info.get("name", "unknown")
-                                if host_name not in host_names:
+                                if (
+                                    isinstance(host_name, str)
+                                    and host_name not in host_names
+                                ):
                                     host_names.append(host_name)
 
                 volume_fields = {
@@ -2368,7 +1831,6 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                 }
 
                 # Apply explicit JSON mapping for requested stats and inject to dictionary
-                mapped_api_stats = apply_mapping(stats, VOLUME_LIVE_MAPPING)
                 # Keep keys that do NOT duplicate manually calculated ones to prefer rates
                 for m_k, m_v in mapped_api_stats.items():
                     if m_k not in volume_fields:
@@ -2389,7 +1851,7 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
 
                 if not CMD.include or vol_item["measurement"] in CMD.include:
                     json_body.append(vol_item)
-                    send_to_prometheus(
+                    exporter.publish(
                         vol_item["measurement"], vol_item["tags"], vol_item["fields"]
                     )
                     produced_points += 1
@@ -2399,17 +1861,8 @@ def collect_storage_metrics(system_info, live_stats_snapshot=None):
                     "No live volume deltas produced this iteration (first run or counter reset)"
                 )
 
-        LOG.debug(f"collect_storage_metrics: Prepared {len(json_body)} measurements")
-        write_to_outputs(json_body, "storage metrics")
-
-    except RuntimeError:
-        LOG.error(
-            f"Error when attempting to post statistics for {system_info['name']}/{system_info['wwn']}"
-        )
-
-    finally:
-        # Reset controller selection for next collection session
-        set_current_controller_index(None)
+    LOG.debug(f"collect_storage_metrics: Prepared {len(json_body)} measurements")
+    write_to_outputs(json_body, "storage metrics")
 
 
 def create_failure_dict_item(
@@ -2431,7 +1884,7 @@ def create_failure_dict_item(
     return item
 
 
-@metrics_timer("system_failures")
+@exporter.timed("system_failures")
 def collect_system_failures(system_info, checksums):
     """
     Top-level function that collects failure data once and sends to Prometheus.
@@ -2451,10 +1904,10 @@ def collect_system_failures(system_info, checksums):
             raise ValueError("Expected a list of failure objects")
 
         if PROMETHEUS_AVAILABLE:
-            create_prometheus_failure_alerts(sys_id, sys_name, failure_response)
+            exporter.publish_failures(sys_id, sys_name, failure_response)
 
     except (requests.exceptions.RequestException, ValueError, RuntimeError) as exc:
-        EPA_ERROR_COUNT.labels(
+        exporter.error_count.labels(
             error_type="collection",
             endpoint="system_failures",
             system=system_info["name"],
@@ -2467,54 +1920,13 @@ def collect_system_failures(system_info, checksums):
         )
 
 
-def create_prometheus_failure_alerts(sys_id, sys_name, failure_response):
-    """
-    Create Prometheus metrics for current failures (for alerting).
-    Always runs regardless of checksums for real-time alerting.
-    """
-    if not PROMETHEUS_AVAILABLE or "failures" not in prometheus_metrics:
-        return
-
-    failure_gauge = prometheus_metrics["failures"]["active_failures"]
-
-    # Group failures by type, object_type, and object_ref for detailed metrics
-    failure_counts = {}
-    for failure in failure_response:
-        failure_type = failure.get("failureType", "unknown")
-        object_type = failure.get("objectType", "unknown")
-        object_ref = failure.get("objectRef", "unknown")
-        # Use object_ref directly, but handle None/null values
-        if object_ref is None:
-            object_ref = ""
-        key = (failure_type, object_type, object_ref)
-        failure_counts[key] = failure_counts.get(key, 0) + 1
-
-    with _FAILURE_SERIES_LOCK:
-        current_labels = set()
-        for (failure_type, object_type, object_ref), count in failure_counts.items():
-            labels = (sys_id, sys_name, failure_type, object_type, object_ref)
-            failure_gauge.labels(*labels).set(count)
-            current_labels.add(labels)
-        if not current_labels:
-            labels = (sys_id, sys_name, "none", "none", "")
-            failure_gauge.labels(*labels).set(0)
-            current_labels.add(labels)
-        for labels in _FAILURE_SERIES.get(sys_id, set()) - current_labels:
-            failure_gauge.remove(*labels)
-        _FAILURE_SERIES[sys_id] = current_labels
-
-    LOG.debug(
-        f"Updated Prometheus failure metrics: {len(failure_counts)} failure types for system {sys_name}"
-    )
-
-
-@metrics_timer("interface_alerts")
+@exporter.timed("interface_alerts")
 def collect_interface_alerts(system_info):
     """Collect interface alert information and update Prometheus metrics."""
     if not PROMETHEUS_AVAILABLE:
         return
 
-    if "interface_alerts" not in prometheus_metrics:
+    if "interface_alerts" not in exporter.metrics:
         logging.warning(
             "Prometheus metric 'interface_alerts' not available, skipping interface alert collection"
         )
@@ -2525,27 +1937,25 @@ def collect_interface_alerts(system_info):
 
     try:
         session = get_session()
-        interface_alert_gauge = prometheus_metrics["interface_alerts"][
-            "interface_alert"
-        ]
 
-        response = session.get(
-            f"{get_controller('sys')}/{sys_id}/graph/xpath-filter?query=/controller"
+        controllers_response = get_json(
+            session,
+            f"{get_controller('sys')}/{sys_id}/graph/xpath-filter?query=/controller",
         )
-        response.raise_for_status()
-        controllers_response = response.json()
 
-        alert_count = 0
+        samples = {}
 
-        for controller in controllers_response:
+        for controller in _object_rows(
+            controllers_response, "interface alert controllers"
+        ):
             controller_id = _map_controller_id(
                 controller.get("controllerRef", "unknown")
             )
 
             # Process management interfaces (wan0, wan1, etc.)
             net_interfaces = controller.get("netInterfaces", [])
-            for interface in net_interfaces:
-                iface_type = interface.get("interfaceType", "").lower()
+            for interface in _object_rows(net_interfaces, "management interfaces"):
+                iface_type = str(interface.get("interfaceType") or "").lower()
 
                 if iface_type not in INTERFACE_ALERT_CONFIG:
                     LOG.debug(
@@ -2559,16 +1969,18 @@ def collect_interface_alerts(system_info):
                     continue
 
                 eth_data = interface.get("ethernet", {})
+                if not isinstance(eth_data, dict):
+                    raise ValueError("Expected a management interface ethernet object")
                 interface_name = eth_data.get("interfaceName", "unknown")
                 channel = str(eth_data.get("channel", 0))
                 interface_ref = eth_data.get("interfaceRef", "unknown")
-                label_values = {
-                    "sys_id": sys_id,
-                    "sys_name": sys_name,
-                    "interface_ref": interface_ref,
-                    "channel": channel,
-                    "interface_type": f"mgmt_{iface_type}_{interface_name}",
-                }
+                labels = (
+                    sys_id,
+                    sys_name,
+                    str(interface_ref),
+                    channel,
+                    f"mgmt_{iface_type}_{interface_name}",
+                )
 
                 current_obj = interface
                 for path_segment in config["alert_paths"]:
@@ -2582,12 +1994,9 @@ def collect_interface_alerts(system_info):
                     str(current_obj).lower() if current_obj is not None else ""
                 )
                 is_alert = status_value in config["alert_values"]
-                interface_alert_gauge.labels(**label_values).set(
-                    1.0 if is_alert else 0.0
-                )
+                samples[labels] = float(is_alert)
 
                 if is_alert:
-                    alert_count += 1
                     LOG.info(
                         "Management interface alert: %s controller %s %s (%s) ch=%s status=%s",
                         sys_name,
@@ -2600,8 +2009,8 @@ def collect_interface_alerts(system_info):
 
             # Process storage service interfaces (iSCSI, FC, IB, SAS)
             host_interfaces = controller.get("hostInterfaces", [])
-            for interface in host_interfaces:
-                iface_type = interface.get("interfaceType", "").lower()
+            for interface in _object_rows(host_interfaces, "storage interfaces"):
+                iface_type = str(interface.get("interfaceType") or "").lower()
 
                 if iface_type not in INTERFACE_ALERT_CONFIG:
                     LOG.debug(
@@ -2632,9 +2041,12 @@ def collect_interface_alerts(system_info):
                 channel = str(type_obj.get("channel", 0))
 
                 if iface_type == "iscsi":
-                    ethernet_data = type_obj.get("interfaceData", {}).get(
-                        "ethernetData", {}
-                    )
+                    interface_data = type_obj.get("interfaceData", {})
+                    if not isinstance(interface_data, dict):
+                        raise ValueError("Expected an iSCSI interfaceData object")
+                    ethernet_data = interface_data.get("ethernetData", {})
+                    if not isinstance(ethernet_data, dict):
+                        raise ValueError("Expected an iSCSI ethernetData object")
                     mac_address = ethernet_data.get("macAddress", "")
                     interface_id = f"{iface_type}_ch{channel}_{mac_address}"
                 elif iface_type == "ib":
@@ -2643,21 +2055,12 @@ def collect_interface_alerts(system_info):
                 else:
                     interface_id = f"{iface_type}_ch{channel}_{interface_ref}"
 
-                label_values = {
-                    "sys_id": sys_id,
-                    "sys_name": sys_name,
-                    "interface_ref": interface_ref,
-                    "channel": channel,
-                    "interface_type": interface_id,
-                }
+                labels = (sys_id, sys_name, str(interface_ref), channel, interface_id)
 
                 is_alert = status_value in config["alert_values"]
-                interface_alert_gauge.labels(**label_values).set(
-                    1.0 if is_alert else 0.0
-                )
+                samples[labels] = float(is_alert)
 
                 if is_alert:
-                    alert_count += 1
                     LOG.info(
                         "Storage interface alert: %s controller %s %s status=%s",
                         sys_name,
@@ -2666,14 +2069,7 @@ def collect_interface_alerts(system_info):
                         status_value,
                     )
 
-        if alert_count == 0:
-            interface_alert_gauge.labels(
-                sys_id=sys_id,
-                sys_name=sys_name,
-                interface_ref="none",
-                channel="0",
-                interface_type="healthy",
-            ).set(0.0)
+        alert_count = exporter.publish_interface_alerts(sys_id, sys_name, samples)
 
         LOG.debug(
             "Updated Prometheus interface alert metrics: %d alerts for system %s",
@@ -2689,7 +2085,7 @@ def collect_interface_alerts(system_info):
         )
 
 
-@metrics_timer("config_workloads")
+@exporter.timed("config_workloads")
 def collect_config_workloads(system_info):
     """
     Collects workload configuration information
@@ -2709,18 +2105,24 @@ def collect_config_workloads(system_info):
             set_current_controller_index(random.randrange(0, 2))
 
         session = get_session()
-        json_body = list()
+        json_body = []
 
         # Get workload configuration data from the API
-        workloads_response = session.get(
-            f"{get_controller('sys')}/{sys_id}/workloads"
-        ).json()
+        workloads_response = _object_rows(
+            get_json(session, f"{get_controller('sys')}/{sys_id}/workloads"),
+            "workloads",
+        )
         LOG.debug(f"Retrieved {len(workloads_response)} workload configurations")
 
         for workload in workloads_response:
             # Flatten workloadAttributes manually before applying mapping
-            attributes = workload.pop("workloadAttributes", [])
-            for attr in attributes:
+            attributes = workload.pop("workloadAttributes", None)
+            if attributes is not None and not isinstance(attributes, list):
+                LOG.warning(
+                    "Ignoring invalid attributes for workload %r", workload.get("id")
+                )
+                attributes = None
+            for attr in _dict_rows(attributes or [], "workload attribute"):
                 val = attr.get("value")
                 if isinstance(val, str) and val.lower() in ("true", "false"):
                     val = val.lower() == "true"
@@ -2739,9 +2141,9 @@ def collect_config_workloads(system_info):
             }
 
             if not CMD.include or workload_config_item["measurement"] in CMD.include:
-                if PROMETHEUS_AVAILABLE and "config_workloads" in prometheus_metrics:
+                if PROMETHEUS_AVAILABLE and "config_workloads" in exporter.metrics:
                     try:
-                        prometheus_metrics["config_workloads"]["info"].labels(
+                        exporter.metrics["config_workloads"]["info"].labels(
                             **workload_config_item["tags"]
                         ).set(1.0)
                     except Exception as e:
@@ -2755,12 +2157,14 @@ def collect_config_workloads(system_info):
                     "Skipped config_workloads measurement (not in --include filter)"
                 )
 
+    except (requests.RequestException, ValueError) as exc:
+        LOG.warning("Could not collect workloads for %s: %s", sys_name, exc)
     finally:
         # Reset controller selection for next collection session
         set_current_controller_index(None)
 
 
-@metrics_timer("config_volumes")
+@exporter.timed("config_volumes")
 def collect_config_volume_mappings(system_info):
     """Collect volume to host mappings and expose as metrics"""
     try:
@@ -2773,39 +2177,35 @@ def collect_config_volume_mappings(system_info):
 
         url = f"{get_controller('sys')}/{system_id_val}/volume-mappings"
         session = get_session()
-        r = session.get(url)
-        if r.status_code == 200:
-            mappings = r.json()
-            for mapping in mappings:
+        mappings = _object_rows(get_json(session, url), "volume mappings")
+        for mapping in mappings:
+            if (
+                "lunMappingRef" in mapping
+                and "lun" in mapping
+                and "volumeRef" in mapping
+                and "mapRef" in mapping
+            ):
+                item_tags = {
+                    "storage_system": system_id_val,
+                    "storage_system_name": system_info.get("name", "unknown")
+                    if isinstance(system_info, dict)
+                    else "unknown",
+                    "lun_mapping_ref": str(mapping["lunMappingRef"]),
+                    "lun": str(mapping["lun"]),
+                    "volume_ref": str(mapping["volumeRef"]),
+                    "type": str(mapping.get("type", "unknown")),
+                    "map_ref": str(mapping["mapRef"]),
+                }
                 if (
-                    "lunMappingRef" in mapping
-                    and "lun" in mapping
-                    and "volumeRef" in mapping
-                    and "mapRef" in mapping
+                    "collect_config_volume_mappings" in exporter.metrics
+                    and "info" in exporter.metrics["collect_config_volume_mappings"]
                 ):
-                    item_tags = {
-                        "storage_system": system_id_val,
-                        "storage_system_name": system_info.get("name", "unknown")
-                        if isinstance(system_info, dict)
-                        else "unknown",
-                        "lun_mapping_ref": str(mapping["lunMappingRef"]),
-                        "lun": str(mapping["lun"]),
-                        "volume_ref": str(mapping["volumeRef"]),
-                        "type": str(mapping.get("type", "unknown")),
-                        "map_ref": str(mapping["mapRef"]),
-                    }
-                    if (
-                        "collect_config_volume_mappings" in prometheus_metrics
-                        and "info"
-                        in prometheus_metrics["collect_config_volume_mappings"]
-                    ):
-                        prometheus_metrics["collect_config_volume_mappings"][
-                            "info"
-                        ].labels(**item_tags).set(1.0)
+                    exporter.metrics["collect_config_volume_mappings"]["info"].labels(
+                        **item_tags
+                    ).set(1.0)
     except Exception as e:
         LOG.error(
-            "Failed to collect volume mappings for system %s: %s"
-            % (system_id_val if "system_id_val" in locals() else "unknown", e)
+            "Failed to collect volume mappings for system {}: {}".format(system_id_val if "system_id_val" in locals() else "unknown", e)
         )
 
 
@@ -2821,7 +2221,7 @@ def _map_controller_id(cid: str) -> str:
     return cid_str
 
 
-@metrics_timer("config_controllers")
+@exporter.timed("config_controllers")
 def collect_config_controllers(system_info):
     """
     Collects controller configuration information using the upstream santricity_client reports.
@@ -2842,8 +2242,7 @@ def collect_config_controllers(system_info):
 
         class EPCClient:
             def request(self, method, url, **kwargs):
-                if url.startswith("/"):
-                    url = url[1:]
+                url = url.removeprefix("/")
                 req_kwargs = {}
                 if "params" in kwargs:
                     req_kwargs["params"] = kwargs["params"]
@@ -2853,20 +2252,15 @@ def collect_config_controllers(system_info):
                     req_kwargs["data"] = kwargs["data_payload"]
 
                 full_url = f"{get_controller('sys')}/{sys_id}/{url}"
-                if method.upper() == "GET":
-                    return session.get(full_url, **req_kwargs).json()
-                elif method.upper() == "POST":
-                    return session.post(full_url, **req_kwargs).json()
-                else:
-                    return session.request(method, full_url, **req_kwargs).json()
+                return decode_json(session.request(method, full_url, **req_kwargs))
 
         try:
             from santricity_client.reports.controllers import controllers_report
             from santricity_client.resources.interfaces import InterfacesResource
         except ImportError:
             # Fallback if santricity_client is not copied exactly
-            import sys
             import os
+            import sys
 
             sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
             from santricity_client.reports.controllers import controllers_report
@@ -2887,16 +2281,18 @@ def collect_config_controllers(system_info):
                 ),
             }
             if (
-                "config_controllers" in prometheus_metrics
-                and "info" in prometheus_metrics["config_controllers"]
+                "config_controllers" in exporter.metrics
+                and "info" in exporter.metrics["config_controllers"]
             ):
-                prometheus_metrics["config_controllers"]["info"].labels(**tags).set(1.0)
+                exporter.metrics["config_controllers"]["info"].labels(**tags).set(1.0)
 
     except Exception as e:
         LOG.error(f"Failed to collect config_controllers: {e}")
+    finally:
+        set_current_controller_index(None)
 
 
-@metrics_timer("config_interfaces")
+@exporter.timed("config_interfaces")
 def collect_config_interfaces(system_info):
     """
     Collects hostside interface configuration information.
@@ -2917,8 +2313,7 @@ def collect_config_interfaces(system_info):
 
         class EPCClient:
             def request(self, method, url, **kwargs):
-                if url.startswith("/"):
-                    url = url[1:]
+                url = url.removeprefix("/")
                 req_kwargs = {}
                 if "params" in kwargs:
                     req_kwargs["params"] = kwargs["params"]
@@ -2928,12 +2323,7 @@ def collect_config_interfaces(system_info):
                     req_kwargs["data"] = kwargs["data_payload"]
 
                 full_url = f"{get_controller('sys')}/{sys_id}/{url}"
-                if method.upper() == "GET":
-                    return session.get(full_url, **req_kwargs).json()
-                elif method.upper() == "POST":
-                    return session.post(full_url, **req_kwargs).json()
-                else:
-                    return session.request(method, full_url, **req_kwargs).json()
+                return decode_json(session.request(method, full_url, **req_kwargs))
 
         try:
             from santricity_client.reports.interfaces_report import (
@@ -2941,8 +2331,8 @@ def collect_config_interfaces(system_info):
             )
             from santricity_client.resources.interfaces import InterfacesResource
         except ImportError:
-            import sys
             import os
+            import sys
 
             sys.path.insert(0, os.path.dirname(os.path.dirname(__file__)))
             from santricity_client.reports.interfaces_report import (
@@ -2966,16 +2356,18 @@ def collect_config_interfaces(system_info):
                 "protocol": str(row.get("protocol", "unknown")),
             }
             if (
-                "config_interfaces" in prometheus_metrics
-                and "info" in prometheus_metrics["config_interfaces"]
+                "config_interfaces" in exporter.metrics
+                and "info" in exporter.metrics["config_interfaces"]
             ):
-                prometheus_metrics["config_interfaces"]["info"].labels(**tags).set(1.0)
+                exporter.metrics["config_interfaces"]["info"].labels(**tags).set(1.0)
 
     except Exception as e:
         LOG.error(f"Failed to collect config_interfaces: {e}")
+    finally:
+        set_current_controller_index(None)
 
 
-@metrics_timer("config_system")
+@exporter.timed("config_system")
 def collect_config_system(system_info):
     """
     Collects system overview information
@@ -2990,9 +2382,9 @@ def collect_config_system(system_info):
 
         tags = {"storage_system": sys_id, "storage_system_name": sys_name}
 
-        if "config_system" in prometheus_metrics:
+        if "config_system" in exporter.metrics:
             # 1) Populate info gauge (metadata and strings)
-            if "info" in prometheus_metrics["config_system"]:
+            if "info" in exporter.metrics["config_system"]:
                 metric_tags = dict(tags)
                 for key, nice_name, conv_func in STORAGE_SYSTEM_INFO_KEYS:
                     val = system_info.get(key, "")
@@ -3002,9 +2394,7 @@ def collect_config_system(system_info):
                         except Exception:
                             pass
                     metric_tags[nice_name] = str(val)
-                prometheus_metrics["config_system"]["info"].labels(**metric_tags).set(
-                    1.0
-                )
+                exporter.metrics["config_system"]["info"].labels(**metric_tags).set(1.0)
 
             # 2) Populate independent numeric gauges for changing stats
             for key, nice_name, conv_func in STORAGE_SYSTEM_GAUGE_KEYS:
@@ -3018,15 +2408,15 @@ def collect_config_system(system_info):
 
                     try:
                         fval = float(val)
-                        if nice_name in prometheus_metrics["config_system"]:
-                            prometheus_metrics["config_system"][nice_name].labels(
+                        if nice_name in exporter.metrics["config_system"]:
+                            exporter.metrics["config_system"][nice_name].labels(
                                 **tags
                             ).set(fval)
                     except (ValueError, TypeError):
                         continue
 
     except Exception as e:
-        LOG.error("Failed to collect system info for %s: %s" % (sys_name, e))
+        LOG.error(f"Failed to collect system info for {sys_name}: {e}")
 
 
 def collect_config_volumes(system_info):
@@ -3048,12 +2438,12 @@ def collect_config_volumes(system_info):
             set_current_controller_index(random.randrange(0, 2))
 
         session = get_session()
-        json_body = list()
+        json_body = []
 
         # Get volume configuration data from the API
-        volumes_response = session.get(
-            f"{get_controller('sys')}/{sys_id}/volumes"
-        ).json()
+        volumes_response = _object_rows(
+            get_json(session, f"{get_controller('sys')}/{sys_id}/volumes"), "volumes"
+        )
 
         # Use mega-cache for host mapping resolution (consistent with config collection timing)
         # Build volumeRef -> [host_names] mapping from mega-cache
@@ -3078,9 +2468,9 @@ def collect_config_volumes(system_info):
                             volume_to_hosts[volume_ref].append(host_name)
 
         try:
-            snapshot_groups_response = session.get(
-                f"{get_controller('sys')}/{sys_id}/snapshot-groups"
-            ).json()
+            snapshot_groups_response = get_json(
+                session, f"{get_controller('sys')}/{sys_id}/snapshot-groups"
+            )
             repository_capacity = sum(
                 float(g.get("repositoryCapacity", 0))
                 for g in snapshot_groups_response
@@ -3091,9 +2481,9 @@ def collect_config_volumes(system_info):
             repository_capacity = 0.0
 
         try:
-            snapshot_images_response = session.get(
-                f"{get_controller('sys')}/{sys_id}/snapshot-images"
-            ).json()
+            snapshot_images_response = get_json(
+                session, f"{get_controller('sys')}/{sys_id}/snapshot-images"
+            )
             snapshot_count = (
                 len([x for x in snapshot_images_response if isinstance(x, dict)])
                 if isinstance(snapshot_images_response, list)
@@ -3170,9 +2560,9 @@ def collect_config_volumes(system_info):
             }
 
             if not CMD.include or vol_config_item.get("measurement") in CMD.include:
-                if PROMETHEUS_AVAILABLE and "config_volumes" in prometheus_metrics:
+                if PROMETHEUS_AVAILABLE and "config_volumes" in exporter.metrics:
                     try:
-                        prometheus_metrics["config_volumes"]["info"].labels(
+                        exporter.metrics["config_volumes"]["info"].labels(
                             **vol_config_item["tags"]
                         ).set(1.0)
 
@@ -3193,17 +2583,15 @@ def collect_config_volumes(system_info):
                             "capacity" in vol_config_item["fields"]
                             and vol_config_item["fields"]["capacity"] is not None
                         ):
-                            prometheus_metrics["config_volumes"][
-                                "capacity_bytes"
-                            ].labels(**prom_tags).set(
-                                float(vol_config_item["fields"]["capacity"])
-                            )
+                            exporter.metrics["config_volumes"]["capacity_bytes"].labels(
+                                **prom_tags
+                            ).set(float(vol_config_item["fields"]["capacity"]))
                         if (
                             "total_size_in_bytes" in vol_config_item["fields"]
                             and vol_config_item["fields"]["total_size_in_bytes"]
                             is not None
                         ):
-                            prometheus_metrics["config_volumes"][
+                            exporter.metrics["config_volumes"][
                                 "total_size_bytes"
                             ].labels(**prom_tags).set(
                                 float(vol_config_item["fields"]["total_size_in_bytes"])
@@ -3284,12 +2672,20 @@ def collect_config_volumes(system_info):
                 )
                 LOG.debug(f"Added {repo_count} config_repositories measurements")
 
+    except (
+        requests.RequestException,
+        KeyError,
+        TypeError,
+        ValueError,
+        OverflowError,
+    ) as exc:
+        LOG.warning("Could not collect volume configuration for %s: %s", sys_name, exc)
     finally:
         # Reset controller selection for next collection session
         set_current_controller_index(None)
 
 
-@metrics_timer("config_pools")
+@exporter.timed("config_pools")
 def collect_config_storage_pools(system_info):
     """
     Collects storage pool configuration information and posts it to Prometheus
@@ -3313,9 +2709,9 @@ def collect_config_storage_pools(system_info):
         sys_name = system_info.get("name", "unknown")
 
         # Get storage pool configuration data from the API
-        storage_pools_response = session.get(
-            f"{get_controller('sys')}/{sys_id}/storage-pools"
-        ).json()
+        storage_pools_response = get_json(
+            session, f"{get_controller('sys')}/{sys_id}/storage-pools"
+        )
 
         LOG.debug(
             f"Retrieved {len(storage_pools_response)} storage pool configurations"
@@ -3375,14 +2771,14 @@ def collect_config_storage_pools(system_info):
 
             # The remaining label values could technically be logged if we updated mapping file to contain them
             # For now, append them to prometheus config if needed, otherwise just set info:
-            prometheus_metrics["config_storage_pools"]["info"].labels(
-                **info_labels
-            ).set(1.0)
+            exporter.metrics["config_storage_pools"]["info"].labels(**info_labels).set(
+                1.0
+            )
 
             # The keys left in prom_metrics are the float-like config values (used_space_bytes, total_raided_space_bytes, free_space_bytes)
             for metric_key, val in prom_metrics.items():
                 if (
-                    metric_key in prometheus_metrics["config_storage_pools"]
+                    metric_key in exporter.metrics["config_storage_pools"]
                     and val is not None
                 ):
                     metric_labels = {
@@ -3392,7 +2788,7 @@ def collect_config_storage_pools(system_info):
                         ]["labels"]
                         if k in extracted_labels
                     }
-                    prometheus_metrics["config_storage_pools"][metric_key].labels(
+                    exporter.metrics["config_storage_pools"][metric_key].labels(
                         **metric_labels
                     ).set(float(val))
 
@@ -3406,7 +2802,7 @@ def collect_config_storage_pools(system_info):
         set_current_controller_index(None)
 
 
-@metrics_timer("config_hosts")
+@exporter.timed("config_hosts")
 def collect_config_hosts(system_info):
     """
     Collects host and host-group configuration information and posts it to Prometheus
@@ -3426,7 +2822,7 @@ def collect_config_hosts(system_info):
             set_current_controller_index(random.randrange(0, 2))
 
         session = get_session()
-        json_body = list()
+        json_body = []
 
         sys_id = system_info.get(
             "wwn", system_info.get("chassisSerialNumber", system_info.get("id", "1"))
@@ -3435,9 +2831,9 @@ def collect_config_hosts(system_info):
 
         # 1. Collect Host Groups
         try:
-            host_groups_response = session.get(
-                f"{get_controller('sys')}/{sys_id}/host-groups"
-            ).json()
+            host_groups_response = get_json(
+                session, f"{get_controller('sys')}/{sys_id}/host-groups"
+            )
             LOG.debug(
                 f"Retrieved {len(host_groups_response)} host-group configurations"
             )
@@ -3464,10 +2860,10 @@ def collect_config_hosts(system_info):
                 if not CMD.include or hg_item["measurement"] in CMD.include:
                     if (
                         PROMETHEUS_AVAILABLE
-                        and "config_host_groups" in prometheus_metrics
+                        and "config_host_groups" in exporter.metrics
                     ):
                         try:
-                            prometheus_metrics["config_host_groups"]["info"].labels(
+                            exporter.metrics["config_host_groups"]["info"].labels(
                                 **hg_item["tags"]
                             ).set(1.0)
                         except Exception as e:
@@ -3479,9 +2875,9 @@ def collect_config_hosts(system_info):
 
         # 2. Collect Hosts
         try:
-            hosts_response = session.get(
-                f"{get_controller('sys')}/{sys_id}/hosts"
-            ).json()
+            hosts_response = get_json(
+                session, f"{get_controller('sys')}/{sys_id}/hosts"
+            )
             LOG.debug(f"Retrieved {len(hosts_response)} host configurations")
 
             for host in hosts_response:
@@ -3548,9 +2944,9 @@ def collect_config_hosts(system_info):
                 }
 
                 if not CMD.include or host_item["measurement"] in CMD.include:
-                    if PROMETHEUS_AVAILABLE and "config_hosts" in prometheus_metrics:
+                    if PROMETHEUS_AVAILABLE and "config_hosts" in exporter.metrics:
                         try:
-                            prometheus_metrics["config_hosts"]["info"].labels(
+                            exporter.metrics["config_hosts"]["info"].labels(
                                 **host_item["tags"]
                             ).set(1.0)
                         except Exception as e:
@@ -3575,7 +2971,7 @@ def collect_config_hosts(system_info):
         set_current_controller_index(None)
 
 
-@metrics_timer("flashcache_stats")
+@exporter.timed("flashcache_stats")
 def collect_flashcache_stats(system_info):
     """
     Collects Flash Cache stats and posts them to and Prometheus.
@@ -3599,8 +2995,8 @@ def collect_flashcache_stats(system_info):
             fc_raw_resp = session.get(fc_url)
             if fc_raw_resp.status_code == 404:
                 # System doesn't have Flash Cache endpoints (e.g., all-SSD)
-                if PROMETHEUS_AVAILABLE and "flashcache" in prometheus_metrics:
-                    prometheus_metrics["flashcache"]["components"].labels(
+                if PROMETHEUS_AVAILABLE and "flashcache" in exporter.metrics:
+                    exporter.metrics["flashcache"]["components"].labels(
                         sys_id=sys_id,
                         sys_name=sys_name,
                         flash_cache_id="none",
@@ -3608,7 +3004,7 @@ def collect_flashcache_stats(system_info):
                         metric="status",
                     ).set(0.0)
                 return
-            fc_resp = fc_raw_resp.json()
+            fc_resp = decode_json(fc_raw_resp)
         except Exception as e:
             LOG.warning(f"Failed to retrieve Flash Cache metadata: {e}")
             return
@@ -3629,11 +3025,13 @@ def collect_flashcache_stats(system_info):
         # 2. Collect Performance Stats (SYMbol API)
         stats_url = f"{get_controller('sys')}/{sys_id}/symbol/getFlashCacheStatistics?verboseErrorResponse=true&controller=auto"
         try:
-            stats_resp = session.post(
-                stats_url,
-                json=fc_id,
-                headers={"Content-Type": "application/json;charset=utf-8"},
-            ).json()
+            stats_resp = decode_json(
+                session.post(
+                    stats_url,
+                    json=fc_id,
+                    headers={"Content-Type": "application/json;charset=utf-8"},
+                )
+            )
         except Exception as e:
             LOG.warning(f"Failed to POST to getFlashCacheStatistics: {e}")
             return
@@ -3711,7 +3109,7 @@ def collect_flashcache_stats(system_info):
             LOG.info(f"Flash Cache [{fc_id}] name: {fc_name}")
             LOG.info(f"Flash Cache Stats: {fields}")
 
-        send_to_prometheus("flashcache", tags, fields)
+        exporter.publish("flashcache", tags, fields)
 
     except Exception as e:
         LOG.error(
@@ -3723,8 +3121,8 @@ def collect_flashcache_stats(system_info):
         set_current_controller_index(None)
 
 
-@metrics_timer("controller_metrics")
-def collect_controller_metrics(system_info, live_stats_snapshot=None):
+@exporter.timed("controller_metrics")
+def collect_controller_metrics(system_info, live_stats_snapshot=_UNFETCHED):
     """
     Collects controller performance metrics from both controllers
     :param system_info: The JSON object of a storage_system
@@ -3734,12 +3132,13 @@ def collect_controller_metrics(system_info, live_stats_snapshot=None):
         set_current_controller_index(random.randrange(0, 2))
 
     try:
-        json_body = list()
+        json_body = []
 
         try:
-            session = get_session()
-            if live_stats_snapshot is None:
-                live_stats_snapshot = _get_live_statistics_snapshot(session, sys_id)
+            if live_stats_snapshot is _UNFETCHED:
+                live_stats_snapshot = _get_live_statistics_snapshot(
+                    get_session(), sys_id
+                )
 
             controller_stats_list = _extract_live_stats_section(
                 live_stats_snapshot, "controllerStats"
@@ -3750,7 +3149,9 @@ def collect_controller_metrics(system_info, live_stats_snapshot=None):
             else:
                 produced_points = 0
                 current_ts = time.time()
-                for controller_stats in controller_stats_list:
+                for controller_stats in _dict_rows(
+                    controller_stats_list, "controller statistics"
+                ):
                     global _CONTROLLER_ID_TYPE_WARNING_EMITTED
 
                     raw_controller_id = controller_stats.get("controllerId", "unknown")
@@ -3765,82 +3166,59 @@ def collect_controller_metrics(system_info, live_stats_snapshot=None):
                         _CONTROLLER_ID_TYPE_WARNING_EMITTED = True
 
                     controller_id = _map_controller_id(raw_controller_id)
-                    prev_stats = _CONTROLLER_STATS_CACHE.get(controller_id)
-
-                    cpu_stats = controller_stats.get("cpuUtilizationStats", [])
-                    cpu_max = 0.0
-                    cpu_sum_total = 0.0
-                    cpu_core_count = 0
-                    if isinstance(cpu_stats, list) and cpu_stats:
+                    try:
+                        current_values = _live_values(
+                            controller_stats,
+                            (
+                                "readIopsTotal",
+                                "writeIopsTotal",
+                                "totalIopsServiced",
+                                "readBytesTotal",
+                                "writeBytesTotal",
+                                "totalBytesServiced",
+                                "cacheHitsBytesTotal",
+                                "randomIosTotal",
+                                "mirrorBytesTotal",
+                                "fullStripeWritesBytes",
+                                "raid0BytesTransferred",
+                                "raid1BytesTransferred",
+                                "raid5BytesTransferred",
+                                "raid6BytesTransferred",
+                                "ddpBytesTransferred",
+                            ),
+                            current_ts,
+                        )
+                        cpu_stats = controller_stats.get("cpuUtilizationStats", [])
+                        if not isinstance(cpu_stats, list):
+                            raise ValueError("Expected a list of CPU statistics")
+                        cpu_rows = list(_dict_rows(cpu_stats, "CPU statistics"))
                         cpu_max = max(
-                            float(item.get("maxCpuUtilization", 0))
-                            for item in cpu_stats
-                            if isinstance(item, dict)
+                            (
+                                float(item.get("maxCpuUtilization", 0))
+                                for item in cpu_rows
+                            ),
+                            default=0.0,
                         )
-                        cpu_sum_total = sum(
-                            float(item.get("sumCpuUtilization", 0))
-                            for item in cpu_stats
-                            if isinstance(item, dict)
+                        cpu_sum = sum(
+                            float(item.get("sumCpuUtilization", 0)) for item in cpu_rows
                         )
-                        cpu_core_count = len(
-                            [item for item in cpu_stats if isinstance(item, dict)]
+                        if not math.isfinite(cpu_max) or not math.isfinite(cpu_sum):
+                            raise ValueError("Non-finite CPU statistics")
+                        current_values.update(
+                            cpuMax=cpu_max,
+                            cpuSumTotal=cpu_sum,
+                            cpuCoreCount=float(len(cpu_rows)),
                         )
-
-                    current_values = {
-                        "timestamp": _parse_stats_timestamp(
-                            controller_stats, current_ts
-                        ),
-                        "readIopsTotal": float(
-                            controller_stats.get("readIopsTotal", 0)
-                        ),
-                        "writeIopsTotal": float(
-                            controller_stats.get("writeIopsTotal", 0)
-                        ),
-                        "totalIopsServiced": float(
-                            controller_stats.get("totalIopsServiced", 0)
-                        ),
-                        "readBytesTotal": float(
-                            controller_stats.get("readBytesTotal", 0)
-                        ),
-                        "writeBytesTotal": float(
-                            controller_stats.get("writeBytesTotal", 0)
-                        ),
-                        "totalBytesServiced": float(
-                            controller_stats.get("totalBytesServiced", 0)
-                        ),
-                        "cacheHitsBytesTotal": float(
-                            controller_stats.get("cacheHitsBytesTotal", 0)
-                        ),
-                        "randomIosTotal": float(
-                            controller_stats.get("randomIosTotal", 0)
-                        ),
-                        "mirrorBytesTotal": float(
-                            controller_stats.get("mirrorBytesTotal", 0)
-                        ),
-                        "fullStripeWritesBytes": float(
-                            controller_stats.get("fullStripeWritesBytes", 0)
-                        ),
-                        "raid0BytesTransferred": float(
-                            controller_stats.get("raid0BytesTransferred", 0)
-                        ),
-                        "raid1BytesTransferred": float(
-                            controller_stats.get("raid1BytesTransferred", 0)
-                        ),
-                        "raid5BytesTransferred": float(
-                            controller_stats.get("raid5BytesTransferred", 0)
-                        ),
-                        "raid6BytesTransferred": float(
-                            controller_stats.get("raid6BytesTransferred", 0)
-                        ),
-                        "ddpBytesTransferred": float(
-                            controller_stats.get("ddpBytesTransferred", 0)
-                        ),
-                        "cpuMax": cpu_max,
-                        "cpuSumTotal": cpu_sum_total,
-                        "cpuCoreCount": float(cpu_core_count),
-                    }
-
-                    _CONTROLLER_STATS_CACHE[controller_id] = current_values
+                    except (TypeError, ValueError, OverflowError) as exc:
+                        LOG.warning(
+                            "Skipping invalid live statistics for controller %s: %s",
+                            controller_id,
+                            exc,
+                        )
+                        continue
+                    cache_key = (sys_id, controller_id)
+                    prev_stats = _CONTROLLER_STATS_CACHE.get(cache_key)
+                    _CONTROLLER_STATS_CACHE[cache_key] = current_values
 
                     if not prev_stats:
                         continue
@@ -4029,7 +3407,7 @@ def collect_controller_metrics(system_info, live_stats_snapshot=None):
 
                     if not CMD.include or controller_item["measurement"] in CMD.include:
                         json_body.append(controller_item)
-                        send_to_prometheus(
+                        exporter.publish(
                             controller_item["measurement"],
                             controller_item["tags"],
                             controller_item["fields"],
@@ -4058,23 +3436,16 @@ def collect_controller_metrics(system_info, live_stats_snapshot=None):
         set_current_controller_index(None)
 
 
-def order_sensor_response_list(response):
-    """
-    Reorders the sensor readings list by ascending thermalSensorRef string for "stable" sensor ordering and tagging
-    :param response: the response from the SANtricity SYMbol v2 API with environmental sensor readings
-    ::return: returns a response dictionary with the sensor readings (thermalSensorRef) list items in ascending order
-    """
-    osensor = []
-    i = 0
-    for item in response["thermalSensorData"]:
-        pair = (item["thermalSensorRef"], i)
-        osensor.append(pair)
-        i = i + 1
-    osensor.sort()
-    ordered_response = []
-    for item in osensor:
-        ordered_response.append(response["thermalSensorData"][item[1]])
-    return ordered_response
+def order_sensor_response_list(sensors):
+    if not isinstance(sensors, list):
+        raise ValueError("Expected a list of thermal sensors")
+    valid = []
+    for sensor in _dict_rows(sensors, "thermal sensor"):
+        if not isinstance(sensor.get("thermalSensorRef"), str):
+            LOG.warning("Skipping thermal sensor without a reference")
+            continue
+        valid.append(sensor)
+    return sorted(valid, key=lambda sensor: sensor["thermalSensorRef"])
 
 
 #######################
@@ -4085,14 +3456,14 @@ def order_sensor_response_list(response):
 def _collect_and_map_endpoint(
     session, sys_id, sys_name, measurement, metric_def, include_filter, prom_metrics
 ):
-    base_name, desc, mapping, endpoint = metric_def
+    _base_name, _desc, mapping, endpoint = metric_def
     if include_filter and measurement not in include_filter:
         return
 
     json_body = []
     try:
         url = f"{get_controller('sys')}/{sys_id}{endpoint}"
-        result = session.get(url).json()
+        result = get_json(session, url)
 
         if isinstance(result, dict):
             result = [result]
@@ -4103,7 +3474,7 @@ def _collect_and_map_endpoint(
             try:
                 flat_item = flatten_dict_one_level(item)
             except Exception as e:
-                EPA_ERROR_COUNT.labels(
+                exporter.error_count.labels(
                     error_type="flattening", endpoint=measurement, system=sys_name
                 ).inc()
                 LOG.warning(f"Flattening failed in {measurement}: {e}")
@@ -4112,7 +3483,7 @@ def _collect_and_map_endpoint(
             try:
                 mapped_item = apply_mapping(flat_item, mapping)
             except Exception as e:
-                EPA_ERROR_COUNT.labels(
+                exporter.error_count.labels(
                     error_type="mapping", endpoint=measurement, system=sys_name
                 ).inc()
                 LOG.warning(f"Mapping failed in {measurement}: {e}")
@@ -4151,18 +3522,18 @@ def _collect_and_map_endpoint(
                     LOG.error(f"Prometheus label error for {measurement}: {e}")
 
             if prom_metrics:
-                EPA_METRIC_COUNT.labels(endpoint=measurement, system=sys_name).inc(
+                exporter.metric_count.labels(endpoint=measurement, system=sys_name).inc(
                     len(fields)
                 )
 
     except Exception as e:
-        EPA_ERROR_COUNT.labels(
+        exporter.error_count.labels(
             error_type="snapshot_endpoint", endpoint=measurement, system=sys_name
         ).inc()
         LOG.error(f"Error processing {measurement}: {e}")
 
 
-@metrics_timer("config_snapshots")
+@exporter.timed("config_snapshots")
 def collect_config_snapshots_all(system_info):
     """
     Collects all snapshot-related configuration info
@@ -4185,7 +3556,7 @@ def collect_config_snapshots_all(system_info):
         )
         sys_name = system_info.get("name")
 
-        prom_metrics = prometheus_metrics if PROMETHEUS_AVAILABLE else None
+        prom_metrics = exporter.metrics if PROMETHEUS_AVAILABLE else None
         include_filter = CMD.include if hasattr(CMD, "include") and CMD.include else []
 
         for measurement, metric_def in SNAPSHOT_METRIC_DEFS.items():
@@ -4203,14 +3574,62 @@ def collect_config_snapshots_all(system_info):
         set_current_controller_index(None)
 
 
+def _discover_system(session):
+    root = get_controller("sys")
+    try:
+        system_info = get_json(session, f"{root}/1")
+        return _normalize_system(system_info)
+    except (requests.HTTPError, ValueError) as exc:
+        LOG.warning(
+            "Could not discover storage system at /1, trying the list endpoint: %s", exc
+        )
+        systems = get_json(session, root)
+        if not isinstance(systems, list) or not systems:
+            raise ValueError("Expected a non-empty list of storage systems") from exc
+        return _normalize_system(systems[0])
+
+
+def _normalize_system(system_info):
+    if not isinstance(system_info, dict):
+        raise ValueError("Expected a storage system object")
+    system_id = next(
+        (
+            value
+            for key in ("wwn", "id")
+            if isinstance(value := system_info.get(key), str) and value.strip()
+        ),
+        None,
+    )
+    if system_id is None:
+        raise ValueError("Storage system response is missing a WWN or ID")
+    name = system_info.get("name")
+    if not isinstance(name, str) or not name.strip():
+        name = "unknown"
+    return {**system_info, "wwn": system_id, "name": name}
+
+
 if __name__ == "__main__":
     executor = concurrent.futures.ThreadPoolExecutor(NUMBER_OF_THREADS)
 
     SESSION = get_session()
     loopIteration = 1
 
-    # Set up Prometheus metrics server if requested
-    setup_prometheus()
+    if not PROMETHEUS_AVAILABLE:
+        LOG.error(
+            "Prometheus client library not available. Install with: pip install prometheus-client"
+        )
+        sys.exit(1)
+
+    from host_metrics import HostPerformanceMetrics
+    from transport_metrics import TransportMetrics
+
+    LOG.info("Setting up Prometheus metrics server on port %s", CMD.prometheus_port)
+    transport_metrics = TransportMetrics()
+    host_performance_metrics = HostPerformanceMetrics(
+        statistics_fetch_time=max(300, CMD.intervalTime)
+    )
+    exporter.configure((transport_metrics, host_performance_metrics))
+    exporter.start(CMD.prometheus_port, debug=CMD.debug)
 
     LOG.info("=== Metrics Source Strategy ===")
     LOG.info("volumes: live-statistics counter deltas (first iteration skipped)")
@@ -4221,6 +3640,9 @@ if __name__ == "__main__":
 
     sys_id = "unknown"
     sys_name = "unknown"
+    last_identity = None
+    next_config_at = None
+    status_gauge = exporter.metrics["system_status"]["epa_status"]
 
     checksums = {}
     iteration_count = 0
@@ -4234,86 +3656,45 @@ if __name__ == "__main__":
             )
             break
 
-        time_start = time.time()
+        time_start = time.monotonic()
         try:
-            response = SESSION.get(get_controller("sys") + "/1")
-
-            if response.status_code != 200:
-                LOG.warning(
-                    f"Unable to connect to storage-system API endpoint! Status-code={response.status_code}"
-                )
-                # Optional fallback if 1 fails, try array root
-                fallback = SESSION.get(get_controller("sys"))
-                if fallback.status_code == 200:
-                    arr = fallback.json()
-                    if isinstance(arr, list) and len(arr) > 0:
-                        resp_json = arr[0]
-                    else:
-                        resp_json = {}
-                else:
-                    resp_json = {}
-            else:
-                resp_json = response.json()
-
-            if not (resp_json.get("wwn") or resp_json.get("id")):
+            system_info = _discover_system(SESSION)
+        except (requests.RequestException, ValueError) as exc:
+            LOG.warning("Unable to discover the storage system: %s", exc)
+            if last_identity is not None:
+                status_gauge.labels(*last_identity, "collector").set(0.0)
                 for snapshot_metrics in (transport_metrics, host_performance_metrics):
-                    if snapshot_metrics is not None:
-                        snapshot_metrics.clear(sys_id)
-            sys_id = resp_json.get("wwn", resp_json.get("id", "unknown"))
-            sys_name = resp_json.get("name", "unknown")
-
-        except (
-            requests.exceptions.HTTPError,
-            requests.exceptions.ConnectionError,
-        ) as e:
-            LOG.warning("Unable to connect to the API! %s", e)
-            for snapshot_metrics in (transport_metrics, host_performance_metrics):
-                if snapshot_metrics is not None:
-                    snapshot_metrics.clear(sys_id)
-            if PROMETHEUS_AVAILABLE and "system_status" in prometheus_metrics:
-                # Might not have actual sys_name/id if initial connect fails, fallback to placeholders
-                if sys_id != "unknown" and sys_name != "unknown":
-                    prometheus_metrics["system_status"]["epa_status"].labels(
-                        sys_id=sys_id, sys_name=sys_name, endpoint="collector"
-                    ).set(0.0)
-        except Exception as e:
-            LOG.warning("Unexpected exception! %s", e)
-            for snapshot_metrics in (transport_metrics, host_performance_metrics):
-                if snapshot_metrics is not None:
-                    snapshot_metrics.clear(sys_id)
-            if PROMETHEUS_AVAILABLE and "system_status" in prometheus_metrics:
-                if sys_id != "unknown" and sys_name != "unknown":
-                    prometheus_metrics["system_status"]["epa_status"].labels(
-                        sys_id=sys_id, sys_name=sys_name, endpoint="collector"
-                    ).set(0.0)
+                    snapshot_metrics.clear(last_identity[0])
         else:
-            sys = resp_json
-            sys["wwn"] = sys_id
-            if PROMETHEUS_AVAILABLE and "system_status" in prometheus_metrics:
-                if sys_id != "unknown" and sys_name != "unknown":
-                    prometheus_metrics["system_status"]["epa_status"].labels(
-                        sys_id=sys_id, sys_name=sys_name, endpoint="collector"
-                    ).set(1.0)
+            sys_id, sys_name = system_info["wwn"], system_info["name"]
+            identity = (sys_id, sys_name)
+            if last_identity is not None and identity != last_identity:
+                status_gauge.remove(*last_identity, "collector")
+                for snapshot_metrics in (transport_metrics, host_performance_metrics):
+                    snapshot_metrics.clear(last_identity[0])
+                next_config_at = None
+            last_identity = identity
+            status_gauge.labels(*identity, "collector").set(1.0)
             if CMD.showStorageNames:
                 LOG.info(sys_name)
 
-            # Increment config collection iteration counter once per collection cycle
-            _CONFIG_COLLECTION_ITERATION_COUNTER += 1
+            _CONFIG_COLLECTION_DUE = (
+                next_config_at is None or time_start >= next_config_at
+            )
+            if _CONFIG_COLLECTION_DUE:
+                next_config_at = time_start + CONFIG_COLLECTION_INTERVAL_MINUTES * 60
 
             # Always populate mappable objects mega-cache (required for performance host mapping)
             # This runs regardless of --include filters since volume/mapping correlation is needed
             # for performance data even when config measurements aren't being collected
-            populate_hosts_cache(sys)
-            populate_mappable_objects_cache(sys)
+            populate_hosts_cache(system_info)
+            populate_mappable_objects_cache(system_info)
 
             # Fetch one live snapshot for both volumes and controllers per cycle.
             live_stats_snapshot = None
-            if hasattr(CMD, "include") and CMD.include:
-                needs_live_storage = "volumes" in CMD.include
-                needs_live_controller = "controllers" in CMD.include
-                if needs_live_storage or needs_live_controller:
-                    live_stats_snapshot = _get_live_statistics_snapshot(SESSION, sys_id)
-            else:
+            if not CMD.include or {"volumes", "interface", "controllers"}.intersection(
+                CMD.include
+            ):
                 live_stats_snapshot = _get_live_statistics_snapshot(SESSION, sys_id)
 
             # Conditionally collect measurements based on --include filter
@@ -4327,7 +3708,7 @@ if __name__ == "__main__":
                     for m in FUNCTION_MEASUREMENTS["collect_flashcache_stats"]
                 ):
                     LOG.info("Collecting Flash Cache statistics...")
-                    collect_flashcache_stats(sys)
+                    collect_flashcache_stats(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_storage_metrics"]
@@ -4336,7 +3717,7 @@ if __name__ == "__main__":
                         "Collecting storage metrics (disks, interface, volumes)..."
                     )
                     collect_storage_metrics(
-                        sys, live_stats_snapshot=live_stats_snapshot
+                        system_info, live_stats_snapshot=live_stats_snapshot
                     )
 
                 if any(
@@ -4345,125 +3726,133 @@ if __name__ == "__main__":
                 ):
                     LOG.info("Collecting controller metrics...")
                     collect_controller_metrics(
-                        sys, live_stats_snapshot=live_stats_snapshot
+                        system_info, live_stats_snapshot=live_stats_snapshot
                     )
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_transport_metrics"]
                 ):
                     LOG.info("Collecting transport metrics...")
-                    collect_transport_metrics(sys)
+                    collect_transport_metrics(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_host_performance_metrics"]
                 ):
                     LOG.info("Collecting host performance metrics...")
-                    collect_host_performance_metrics(sys)
+                    collect_host_performance_metrics(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_symbol_stats"]
                 ):
                     LOG.info("Collecting power and temperature data...")
-                    collect_symbol_stats(sys)
+                    collect_symbol_stats(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_system_state"]
                 ):
                     LOG.info("Collecting system state and failure information...")
-                    collect_system_failures(sys, checksums)
-                    collect_interface_alerts(sys)
+                    if "failures" in CMD.include:
+                        collect_system_failures(system_info, checksums)
+                    if "interface_alerts" in CMD.include:
+                        collect_interface_alerts(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_config_storage_pools"]
                 ):
                     LOG.info("Collecting storage pool configuration...")
-                    collect_config_storage_pools(sys)
+                    collect_config_storage_pools(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_config_volume_mappings"]
                 ):
                     LOG.info("Collecting volume mappings...")
-                    collect_config_volume_mappings(sys)
+                    collect_config_volume_mappings(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_config_volumes"]
                 ):
                     LOG.info("Collecting volume configuration...")
-                    collect_config_volumes(sys)
+                    collect_config_volumes(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_config_hosts"]
                 ):
                     LOG.info("Collecting host configuration...")
-                    collect_config_hosts(sys)
-                LOG.info("Collecting interface configuration...")
-                collect_config_interfaces(sys)
-                LOG.info("Collecting controller configuration...")
-                collect_config_controllers(sys)
+                    collect_config_hosts(system_info)
+                if "config_interfaces" in CMD.include:
+                    LOG.info("Collecting interface configuration...")
+                    collect_config_interfaces(system_info)
+                if "config_controllers" in CMD.include:
+                    LOG.info("Collecting controller configuration...")
+                    collect_config_controllers(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_config_drives"]
                 ):
                     LOG.info("Collecting drive configuration...")
-                    collect_config_drives(sys)
+                    collect_config_drives(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_config_workloads"]
                 ):
                     LOG.info("Collecting workload configuration...")
-                    collect_config_workloads(sys)
+                    collect_config_workloads(system_info)
                 if "config_system" in CMD.include or any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS.get("collect_config_system", [])
                 ):
                     LOG.info("Collecting system configuration...")
-                    collect_config_system(sys)
+                    collect_config_system(system_info)
                 if any(
                     m in CMD.include
                     for m in FUNCTION_MEASUREMENTS["collect_config_snapshots_all"]
                 ):
-                    collect_config_snapshots_all(sys)
+                    collect_config_snapshots_all(system_info)
             else:
                 # Default: collect all measurements
                 LOG.info("Starting full collection cycle for all measurements...")
-                collect_transport_metrics(sys)
-                collect_host_performance_metrics(sys)
+                collect_transport_metrics(system_info)
+                collect_host_performance_metrics(system_info)
                 LOG.info("Collecting storage metrics (disks, interface, volumes)...")
-                collect_storage_metrics(sys, live_stats_snapshot=live_stats_snapshot)
+                collect_storage_metrics(
+                    system_info, live_stats_snapshot=live_stats_snapshot
+                )
 
                 LOG.info("Collecting Flash Cache statistics...")
-                collect_flashcache_stats(sys)
+                collect_flashcache_stats(system_info)
 
                 LOG.info("Collecting controller metrics...")
-                collect_controller_metrics(sys, live_stats_snapshot=live_stats_snapshot)
+                collect_controller_metrics(
+                    system_info, live_stats_snapshot=live_stats_snapshot
+                )
                 LOG.info("Collecting power and temperature data...")
-                collect_symbol_stats(sys)
+                collect_symbol_stats(system_info)
                 LOG.info("Collecting system state and failure information...")
-                collect_system_failures(sys, checksums)
-                collect_interface_alerts(sys)
+                collect_system_failures(system_info, checksums)
+                collect_interface_alerts(system_info)
                 LOG.info("Collecting storage pool configuration...")
-                collect_config_storage_pools(sys)
+                collect_config_storage_pools(system_info)
                 LOG.info("Collecting volume mappings...")
-                collect_config_volume_mappings(sys)
+                collect_config_volume_mappings(system_info)
                 LOG.info("Collecting volume configuration...")
-                collect_config_volumes(sys)
+                collect_config_volumes(system_info)
                 LOG.info("Collecting host configuration...")
-                collect_config_hosts(sys)
+                collect_config_hosts(system_info)
                 LOG.info("Collecting interface configuration...")
-                collect_config_interfaces(sys)
+                collect_config_interfaces(system_info)
                 LOG.info("Collecting controller configuration...")
-                collect_config_controllers(sys)
+                collect_config_controllers(system_info)
                 LOG.info("Collecting drive configuration...")
-                collect_config_drives(sys)
+                collect_config_drives(system_info)
                 LOG.info("Collecting workload configuration...")
-                collect_config_workloads(sys)
+                collect_config_workloads(system_info)
                 LOG.info("Collecting system configuration...")
-                collect_config_system(sys)
-                collect_config_snapshots_all(sys)
+                collect_config_system(system_info)
+                collect_config_snapshots_all(system_info)
 
             LOG.info(f"Collection cycle completed for system '{sys_name}' ({sys_id})")
 
-        time_difference = time.time() - time_start
+        time_difference = time.monotonic() - time_start
         if CMD.showIteration:
             LOG.info(
                 f"Time interval: {CMD.intervalTime:07.4f} Time to collect and send: {time_difference:07.4f} Iteration: {loopIteration:00.0f}"

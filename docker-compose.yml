@@ -1,8 +1,8 @@
 services:
 
   collector:
-    image: localhost/collector:${TAG}
-    # image: ghcr.io/scaleoutsean/eseries-perf-analyzer/collector:4.2.0 # example of using GHCR image instead of building locally
+    image: localhost/collector:${TAG:-latest}
+    # image: ghcr.io/scaleoutsean/eseries-perf-analyzer/collector:4.2.2 # example of using GHCR image instead of building locally
     # Adding a second array? See two-array-docker-compose.yml for a complete working example.
     container_name: collector
     build: ./epa/
@@ -16,8 +16,8 @@ services:
     environment: 
       - USERNAME=admin     # use the read-only monitor account, not admin!
       - PASSWORD=infiniti  # non-production pass, thank you very much
-      - API=192.168.1.194
-      - API_PORT=8447
+      - API=192.168.1.13
+      - API_PORT=8446
       - DEBUG=false
       - TLS_VERIFY=false
       - COLLECTION_INTERVAL=60
@@ -50,10 +50,12 @@ services:
       - "--providers.file.filename=/etc/traefik/dynamic.yml"
       - "--entrypoints.metrics.address=:9080"
       - "--entrypoints.grafana.address=:3443"
+      - "--entrypoints.mcp.address=:8000"
       - "--serverstransport.insecureskipverify=true"
     ports:
       - "${PROMETHEUS_PORT:-9080}:9080"
       - "${GRAFANA_PORT:-3443}:3443"
+      - "127.0.0.1:${MCP_PORT:-8899}:8000"
     volumes:
       - "${CONTAINER_SOCKET:-/var/run/docker.sock}:/var/run/docker.sock:ro"
       - "./traefik_dynamic.yml:/etc/traefik/dynamic.yml:ro${SELINUX_VOLUME_SUFFIX:-}"
@@ -63,7 +65,7 @@ services:
       - eseries_perf_analyzer
 
   grafana:
-    image: docker.io/grafana/grafana:13.2-ubuntu
+    image: docker.io/grafana/grafana:13.2.9-ubuntu-slim
     container_name: grafana
     build:
       context: ./grafana/
@@ -99,7 +101,7 @@ services:
       - "traefik.http.services.grafana.loadbalancer.server.scheme=https"
 
   grafana-init:
-    image: localhost/grafana-init:${TAG}
+    image: localhost/grafana-init:${TAG:-latest}
     # image: ghcr.io/scaleoutsean/eseries-perf-analyzer/grafana-init:4.1.0 # example of using GHCR image instead of building locally
     profiles: ["init"]
     build: 
@@ -143,7 +145,6 @@ services:
     networks:
       - eseries_perf_analyzer
     restart: unless-stopped
-
 
   victorialogs:
     image: docker.io/victoriametrics/victoria-logs:latest

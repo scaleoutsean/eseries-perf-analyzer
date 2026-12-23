@@ -1,36 +1,15 @@
 import logging
-import re
+import sys
 import time
 from threading import Lock
 
 import requests
-from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
-
-from api import get_json
+from api import get_json, release_version
 from mappings import TRANSPORT_METRIC_DEFS
-
+from prometheus_client.core import CounterMetricFamily, GaugeMetricFamily
 
 LOG = logging.getLogger("collector")
 SUPPORTED_MODELS = {"EF50", "EF80", "E4000", "4000", "E6000", "6000", "EF600"}
-
-
-def release_version(payload):
-    """Read the SANtricity release, not the separate RAID firmware version."""
-    if not isinstance(payload, dict):
-        return None
-    versions = payload.get("codeVersions")
-    if not isinstance(versions, list):
-        return None
-    for module in ("management", "bundleDisplay"):
-        for entry in versions:
-            if not isinstance(entry, dict) or entry.get("codeModule") != module:
-                continue
-            version = entry.get("versionString")
-            if isinstance(version, str):
-                match = re.match(r"^(\d+)\.(\d+)(?:\.|R|$)", version.strip())
-                if match:
-                    return tuple(int(part) for part in match.groups())
-    return None
 
 
 class TransportMetrics:
@@ -189,7 +168,7 @@ class TransportMetrics:
                         value = int(value)
                     except ValueError:
                         continue
-                    if value < 0:
+                    if not 0 <= value <= sys.float_info.max:
                         continue
                     name = f"{definition['prefix']}_{suffix}"
                     labels = (

@@ -379,9 +379,7 @@ def coercion_func_is_tag(coercion_func):
     """If there's no coercion or it coerces to a string, it's a tag/label."""
     if coercion_func is None:
         return True
-    if coercion_func in (_metadata_kv_list_to_string, _list_to_delimited_string):
-        return True
-    return False
+    return coercion_func in (_metadata_kv_list_to_string, _list_to_delimited_string)
 
 
 # System overview metrics
@@ -631,6 +629,26 @@ TRANSPORT_METRIC_DEFS = {
         ],
     },
 }
+
+
+FLASHCACHE_REALTIME_COUNTERS = [
+    "reads",
+    "readBlocks",
+    "writes",
+    "writeBlocks",
+    "fullCacheHits",
+    "fullCacheHitBlocks",
+    "partialCacheHits",
+    "partialCacheHitBlocks",
+    "completeCacheMiss",
+    "completeCacheMissBlocks",
+    "populateOnReads",
+    "populateOnReadBlocks",
+    "populateOnWrites",
+    "populateOnWriteBlocks",
+    "invalidates",
+    "recycles",
+]
 
 
 PROMETHEUS_METRICS_CONFIG = {

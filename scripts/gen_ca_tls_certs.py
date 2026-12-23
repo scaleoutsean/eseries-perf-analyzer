@@ -9,18 +9,16 @@
 # License: the Apache License Version 2.0                                     #
 ###############################################################################
 
+import fnmatch
+import ipaddress
+import logging
 import os
 import pathlib
-import subprocess
-import logging
 import re
 import ssl
+import subprocess
 import sys
-import ipaddress
 import tempfile
-import fnmatch
-from typing import Tuple
-
 
 USE_SUDO = False
 FORCE_REGENERATE = False
@@ -35,7 +33,7 @@ def _ensure_dir(path: pathlib.Path):
         subprocess.run(["sudo", "mkdir", "-p", str(path)], check=True)
 
 
-def _write_bytes_file(path: pathlib.Path, data: bytes, mode: int = None):
+def _write_bytes_file(path: pathlib.Path, data: bytes, mode: int | None = None):
     try:
         _ensure_dir(path.parent)
         path.write_bytes(data)
@@ -54,7 +52,7 @@ def _write_bytes_file(path: pathlib.Path, data: bytes, mode: int = None):
         subprocess.run(["sudo", "chmod", format(mode, "o"), str(path)], check=True)
 
 
-def _write_text_file(path: pathlib.Path, text: str, mode: int = None):
+def _write_text_file(path: pathlib.Path, text: str, mode: int | None = None):
     _write_bytes_file(path, text.encode("utf-8"), mode=mode)
 
 
@@ -185,7 +183,7 @@ keyUsage = critical,keyCertSign,cRLSign
 
 def gen_sign_csr(
     dest: pathlib.Path, base_name: str, subj: str, days: str = "3650"
-) -> Tuple[pathlib.Path, pathlib.Path]:
+) -> tuple[pathlib.Path, pathlib.Path]:
     """Generate a private key, CSR and sign it with the master CA.
 
     Returns (key_path, cert_path).
@@ -312,9 +310,9 @@ def create_vm_config():
     conf_text = (
         "# Minimal Victoria Metrics TLS configuration (example)\n"
         "tls_enabled = true\n"
-        f"tls_cert_file = {str(cert_path)}\n"
-        f"tls_key_file = {str(key_path)}\n"
-        f"tls_ca_file = {str(dest / 'ca.crt')}\n"
+        f"tls_cert_file = {cert_path!s}\n"
+        f"tls_key_file = {key_path!s}\n"
+        f"tls_ca_file = {dest / 'ca.crt'!s}\n"
     )
     _write_text_file(conf_path, conf_text)
 
@@ -337,9 +335,9 @@ def create_proxy_config():
     conf_path = dest / "proxy_tls.conf"
     conf_text = (
         "# Minimal Proxy TLS configuration (example)\n"
-        f"tls_cert = {str(cert_path)}\n"
-        f"tls_key = {str(key_path)}\n"
-        f"tls_ca = {str(dest / 'ca.crt')}\n"
+        f"tls_cert = {cert_path!s}\n"
+        f"tls_key = {key_path!s}\n"
+        f"tls_ca = {dest / 'ca.crt'!s}\n"
     )
     _write_text_file(conf_path, conf_text)
 
@@ -362,9 +360,9 @@ def create_grafana_config():
     conf_path = dest / "grafana_tls.conf"
     conf_text = (
         "# Minimal Grafana TLS configuration (example)\n"
-        f"cert_file = {str(cert_path)}\n"
-        f"cert_key = {str(key_path)}\n"
-        f"ca_file = {str(dest / 'ca.crt')}\n"
+        f"cert_file = {cert_path!s}\n"
+        f"cert_key = {key_path!s}\n"
+        f"ca_file = {dest / 'ca.crt'!s}\n"
     )
     _write_text_file(conf_path, conf_text)
 
@@ -400,14 +398,15 @@ def create_grafana_config():
 def copy_ca_to_all():
     # Copies CA public key to all services
     src = pathlib.Path("./certs/_master/ca.crt")
+    ca_data = src.read_bytes()
     for service in ["proxy", "vm", "grafana"]:
         dst = pathlib.Path(f"./certs/{service}/ca.crt")
         _ensure_dir(dst.parent)
-        _write_bytes_file(dst, src.read_bytes())
-    return
+        if not dst.exists() or dst.read_bytes() != ca_data:
+            _write_bytes_file(dst, ca_data)
 
 
-def _parse_eseries_controller_and_port(user_input: list) -> Tuple[str, int]:
+def _parse_eseries_controller_and_port(user_input: list) -> tuple[str, int]:
     # Input may be single host or comma-separated list of two hosts; regardless, create a list of of one or two items.
     values = [v.strip() for v in user_input if v.strip()]
     if not values:
@@ -449,7 +448,7 @@ def _safe_cert_filename(host: str) -> str:
     return safe or "eseries"
 
 
-def _extract_san_entries_from_pem(pem_data: str) -> Tuple[list, list]:
+def _extract_san_entries_from_pem(pem_data: str) -> tuple[list, list]:
     """Return (dns_names, ip_names) parsed from certificate SAN."""
     with tempfile.NamedTemporaryFile(
         mode="w", suffix=".crt", delete=False, encoding="utf-8"

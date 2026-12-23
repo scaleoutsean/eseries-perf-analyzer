@@ -1,4 +1,4 @@
-FROM docker.io/library/python:3.14.9-alpine3.24
+FROM docker.io/library/python:3.15.3-alpine3.25
 
 # Install Python dependencies
 COPY requirements.txt /requirements.txt

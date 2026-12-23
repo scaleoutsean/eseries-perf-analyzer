@@ -248,10 +248,11 @@ docker run --rm \
   -v "$PWD/data/vm:/storage" \
   victoriametrics/vmrestore:latest \
   -src=fs:///backup/instance1 \
-  -storageDataPath=/storage
+  -storageDataPath=/storage \
+  -skipFilePreallocation
 ```
 
-Add `-skipFilePreallocation` if you don't want to pre-allocate.
+Remove `-skipFilePreallocation` if you want to pre-allocate.
 
 ### How to preserve and view Victoria Metrics collected elsewhere
 

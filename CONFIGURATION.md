@@ -43,6 +43,46 @@ can contain user, client and operation details. The supplied sample contains
 both plain-text and JSON messages; parsing and event classification are not
 configured by this service.
 
+## Optional MCP server skeleton
+
+The `mcp` profile provides a Go MCP server using Streamable HTTP. It only
+supports the MCP handshake and an empty tool list: it does not yet query
+VictoriaMetrics, VictoriaLogs or SANtricity, and does not need their credentials.
+
+After preparing the proxy certificates, build and start it with Traefik:
+
+```sh
+docker compose --profile mcp up -d --build traefik mcp-server
+```
+
+Connect an MCP client to `https://localhost:8899/mcp`. Change the host port with
+`MCP_PORT` if needed. The endpoint uses the existing Traefik certificate; the
+client must trust its CA and the certificate must be valid for `localhost`.
+Check the certificate with
+`openssl x509 -in certs/proxy/proxy.crt -noout -ext subjectAltName`. Older or
+custom proxy certificates may not include `localhost`; replace or regenerate
+them with a suitable certificate before connecting. Changing the proxy
+certificate also affects the existing Grafana and collector routes.
+To regenerate only the proxy certificate with the existing EPA CA:
+
+```sh
+./scripts/gen_ca_tls_certs.py --service proxy --force-regenerate --download-eseries-cert no
+```
+
+This replaces the proxy key and certificate. Reload or restart Traefik if it
+continues serving the previous certificate. Do not use this command to replace a
+custom certificate without first checking its requirements.
+Traefik reserves this localhost port even when the profile is disabled.
+
+This development endpoint has no authentication. The published port is bound
+only to the Docker host's IPv4 loopback interface; it is not intended for remote
+use. Other containers on the Compose network can reach the MCP server directly,
+so that network must also be trusted. Do not expose it remotely or add backend
+credentials without designing authentication and authorization first.
+
+The design and future investigation use case are in
+[EPA_MCP.md](./mcp-server/EPA_MCP.md).
+
 ## Prepare TLS certificates
 
 This step is required if you plan to run Victoria Metrics or Grafana as these require TLS certificates. If you provide your own, you can skip this step.

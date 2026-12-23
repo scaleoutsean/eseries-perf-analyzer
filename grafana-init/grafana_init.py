@@ -5,12 +5,13 @@ Replaces the complex Ansible workflow with a simple Python script
 that imports dashboards and configures Grafana via API
 """
 
+import json
+import logging
 import os
 import sys
-import json
 import time
-import logging
 from pathlib import Path
+
 from grafana_client import GrafanaApi
 from grafana_client.client import GrafanaClientError
 

@@ -6,7 +6,8 @@ epa/data
 epa/collector/__pycache__
 epa/__pycache__
 epa/tests/*.sh
-.capture/
+capture/
+capture
 # other
 release.sh
 workspace.code-workspace
@@ -18,6 +19,8 @@ tests
 !/tests/
 /tests/*
 !/tests/test_transport_metrics.py
+!/tests/test_gen_ca_tls_certs.py
+!/tests/test_collector_resilience.py
 certs/
 data/
 epa/santricity_client

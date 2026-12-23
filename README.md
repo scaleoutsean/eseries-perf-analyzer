@@ -25,18 +25,18 @@ EPA 4 is essentially **an opinionated Prometheus exporter** (or a solution stack
 
 Each EPA Collector monitors one and only one SANtricity system using the lowest-privilege monitor account. Each storage administrator can spin their own and have metrics scraped by own or centralized Prometheus scraper.
 
-You can find more about its positioning and direction in my [post about EPA 4](https://scaleoutsean.github.io/2026/04/23/epa_400_beta.html). Array events (apart from some alerts) and logs have been removed in v4 - those should haven't been included in the first place. Send those to [Victoria Logs](https://scaleoutsean.github.io/2026/04/26/santricity-syslog-forward-victoria-metrics-logs.html) or other place for logs.
+You can find more about its positioning and direction in my [post about EPA 4](https://scaleoutsean.github.io/2026/04/23/epa_400_beta.html). Array events (apart from some alerts) and logs have been removed in v4 - those should haven't been included in the first place. Send those to [Victoria Logs](https://scaleoutsean.github.io/2026/04/26/santricity-syslog-forward-victoria-metrics-logs.html) or other place (check out [VictoriaStack](https://docs.victoriametrics.com/victoriastack/quick-start/)) for logs.
 
-EPA 4 is simple - some 5,000 lines of code - and with few dependencies, which means less bloat and fewer CVEs. You can **easily** package it into own container or run it from the CLI.
+EPA 4 is simple - some 6,000 lines of code - and with few dependencies, which means **less bloat and fewer CVEs**. You can **easily** package it into own container or run it from the CLI (systemd) on a small sandbox VM.
 
 ## Requirements
 
-- NetApp E-Series SANtricity >=12.00 (11.90 might work)
-- Python >=3.12
+- NetApp E-Series SANtricity >=12.00
+- Python >=3.12 (recent versions, such as 3.15, are recommended)
 
 ## Quick start
 
-**NOTE:** `master` branch may be ahead of Releases. You may download and decompress all EPA 4 and 3 releases from [Releases](https://github.com/scaleoutsean/eseries-perf-analyzer/releases).
+**NOTE:** `master` may be ahead of Releases. Always use Releases. You may download and decompress all EPA 4 and 3 releases from [Releases](https://github.com/scaleoutsean/eseries-perf-analyzer/releases).
 
 | EPA version | SANtricity version | Where to go |
 | :---:   | :-------:|  :-----| 
@@ -65,12 +65,14 @@ If you run multiple instances of Collector on same system, VM or Compose stack, 
 
 Users are encouraged to run own Prometheus scraper, database and Grafana, but a ready-made stack is available.
 
-Docker Compose is preferred. Podman is enabled, but weakly tested.
+Docker Compose is preferred. Podman is enabled, but normally not tested.
 
 #### Build own Collector container
 
+`master` may be ahead of releases and unstable. Use a recent release and don't skip `make vendor` if you build own EPA Collector container.
+
 ```bash
-TAG="v4.2.1"
+TAG="v4.2.2"
 git clone --depth 1 --branch ${TAG} https://github.com/scaleoutsean/eseries-perf-analyzer/
 cd eseries-perf-analyzer
 cat ./scripts/SCRIPTS.md          # Read what these scripts do and how to use them; you need a venv, etc.
@@ -91,7 +93,7 @@ Note that `make`, TLS and data directories-generating scripts are mandatory for 
 
 #### Use pre-created Collector container
 
-If you want to use pre-created GHCR containers rather than build own, set the right version with `:{TAG}` (`:4.2.1`, for example) and use the same for both `collector` and `grafana-init` image version:
+If you want to use pre-created GHCR containers rather than build own, set the right version with `:{TAG}` (`:4.2.2`, for example) and use the same for both `collector` and `grafana-init` image version:
 
 - [collector](https://github.com/scaleoutsean/eseries-perf-analyzer/pkgs/container/eseries-perf-analyzer%2Fcollector)
 - [grafana-init](https://github.com/scaleoutsean/eseries-perf-analyzer/pkgs/container/eseries-perf-analyzer%2Fgrafana-init) - this one just uploads reference dashboards to Grafana, so you don't need it if you upload own dashboards or do it manually
@@ -102,12 +104,12 @@ You can use the same docker-compose.yml file - just change these two images to u
 services:
 
   collector: 
-    image: ghcr.io/scaleoutsean/eseries-perf-analyzer/collector:4.2.1
+    image: ghcr.io/scaleoutsean/eseries-perf-analyzer/collector:4.2.2
     environment: 
       - PASSWORD=monitor123  # non-production pass, thank you very much
       - API=2.2.2.2          # your E-Series 
   grafana-init:
-    image: ghcr.io/scaleoutsean/eseries-perf-analyzer/grafana-init:4.2.1
+    image: ghcr.io/scaleoutsean/eseries-perf-analyzer/grafana-init:4.2.2
 ```
 
 You still need to run the scripts, but you don't need "`make vendor`" because you won't build the container.
@@ -177,6 +179,7 @@ Services:
 | `grafana-init` |No| - | Deploys reference dashboards to Grafana |
 | `vm`    | No      | https://vm:8428        | Victoria Metrics, scrapes metrics directly from `collector` |
 | `victorialogs` | Optional | http://HOSTNAME:9429 | Syslog receiver on TCP and UDP port 15514; see [CONFIGURATION](./CONFIGURATION.md#optional-victorialogs) |
+| `mcp-server` | Optional, localhost only | https://localhost:8899/mcp | Development skeleton; see [CONFIGURATION](./CONFIGURATION.md#optional-mcp-server-skeleton) |
 
 For multiple E-Series systems, it's best to create multiple collector-only Docker Compose files, although you can have all of them in same stack (see `two-array-docker-compose.yml`) and use different prefix paths for each Prometheus instance in Traefik. And finally, you'd have to scrape each Prometheus metrics endpoint and start managing Victoria Metrics, either from the UI or API/CLI. See [CONFIGURATION](./CONFIGURATION.md) for more.
 
@@ -185,7 +188,7 @@ For multiple E-Series systems, it's best to create multiple collector-only Docke
 This only runs EPA Collector which gathers SANtricity metrics and serves them at http://HOSTNAME:9080/metrics. Open or close host's external HTTP access to the port as needed.
 
 ```bash
-TAG="v4.2.1"
+TAG="v4.2.2"
 git clone --depth 1 --branch ${TAG} https://github.com/scaleoutsean/eseries-perf-analyzer/
 cd eseries-perf-analyzer
 make vendor                            # REQUIRED; downloads SANtricity client to epa/santricity_client directory
@@ -210,6 +213,11 @@ Open the browser and navigate to http://HOSTNAME:9080/metrics (or http://127.0.0
 
 ## Change log
 
+- 4.2.2 (TBD)
+  - Changed: refactor EPA source to make epa/collector.py smaller and move Prometheus-related code to a separate file
+  - Changed: update vendored santricity-client library to 0.3.5 from 0.3.3
+  - Changed: improve Collector reliability and error handling
+  - Changed: minor updates to Grafana version, Utils container version (Python 3.15.3)
 - 4.2.1 (Dec 1, 2026)
   - Changed: small fixes in dashboards and EPA collector/mappings
   - Changed: enable transport and host performance metrics on E4000 and E6000/EF600 with SANtricity 12.1 or later; individual endpoints may still be unavailable.
